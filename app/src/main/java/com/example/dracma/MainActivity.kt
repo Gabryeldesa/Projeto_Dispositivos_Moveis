@@ -21,6 +21,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -135,10 +137,28 @@ private fun Centralizar(conteudo: @Composable () -> Unit) {
 @Composable
 private fun DracmaApp(auth: AuthViewModel) {
     val estado by auth.estado.collectAsState()
+    val estadoNavegacao = rememberSaveableStateHolder()
+    var chaveAnterior by rememberSaveable { mutableStateOf<String?>(null) }
+    val chave = when (val sessao = estado.sessao) {
+        is SessaoAuth.Ativa -> "app:${sessao.usuarioId}:${sessao.firebaseUid.orEmpty()}"
+        is SessaoAuth.Completar -> "perfil:${sessao.conta.uid}"
+        else -> null
+    }
+    LaunchedEffect(estado.sessao) {
+        if (estado.sessao != SessaoAuth.Revalidando && estado.sessao != SessaoAuth.Inicializando) {
+            chaveAnterior?.takeIf { it != chave }?.let(estadoNavegacao::removeState)
+            chaveAnterior = chave
+        }
+    }
     when (val sessao = estado.sessao) {
         SessaoAuth.Inicializando -> Centralizar { CircularProgressIndicator() }
         SessaoAuth.Indisponivel -> PainelAuth {
             Text("Firebase Authentication ainda não está configurado.", color = Color.White)
+        }
+        SessaoAuth.Revalidando -> PainelAuth {
+            CircularProgressIndicator()
+            Text("Confirmando sua sessão…", color = Color.White)
+            Button(onClick = auth::sair) { Text("Sair") }
         }
         SessaoAuth.Revalidar -> PainelAuth {
             Text("Não foi possível confirmar sua sessão.", color = Color.White)
@@ -160,8 +180,12 @@ private fun DracmaApp(auth: AuthViewModel) {
             Button(onClick = auth::sair, enabled = !estado.ocupada) { Text("Sair") }
         }
         SessaoAuth.Entrada -> key(SessaoAuth.Entrada) { NavegacaoAuth(auth, estado) }
-        is SessaoAuth.Completar -> key(sessao.conta.uid) { NavegacaoAuth(auth, estado, sessao.conta.email) }
-        is SessaoAuth.Ativa -> key(sessao.usuarioId, sessao.firebaseUid) { NavegacaoDracma(auth::sair) }
+        is SessaoAuth.Completar -> estadoNavegacao.SaveableStateProvider(requireNotNull(chave)) {
+            NavegacaoAuth(auth, estado, sessao.conta.email)
+        }
+        is SessaoAuth.Ativa -> estadoNavegacao.SaveableStateProvider(requireNotNull(chave)) {
+            NavegacaoDracma(auth::sair)
+        }
     }
 }
 

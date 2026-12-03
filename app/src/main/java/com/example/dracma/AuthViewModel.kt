@@ -26,6 +26,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     val modoLocal = BuildConfig.DEBUG && !BuildConfig.FIREBASE_ATIVO
     private val firebase = if (BuildConfig.FIREBASE_ATIVO) FirebaseAuthRepository.abrir() else null
     private var pararObservacao: (() -> Unit)? = null
+    @Volatile private var saidaPendente = false
 
     fun revalidar() {
         if (modoLocal) {
@@ -41,16 +42,15 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         }
         if (pararObservacao == null) {
             pararObservacao = auth.observarSessao {
-                val uid = when (val sessao = _estado.value.sessao) {
-                    is SessaoAuth.Ativa -> sessao.firebaseUid
-                    is SessaoAuth.Verificar -> sessao.conta.uid
-                    is SessaoAuth.Completar -> sessao.conta.uid
-                    else -> null
+                if (contaMudou(auth)) {
+                    bloquearAcesso()
+                    if (!_estado.value.ocupada) revalidar()
                 }
-                if (uid != null && auth.contaAtual()?.uid != uid && !_estado.value.ocupada) revalidar()
             }
         }
         if (_estado.value.sessao == SessaoAuth.Entrada && auth.contaAtual() == null) return
+        if (_estado.value.ocupada) return
+        bloquearAcesso()
         operar { validarSessao(auth) }
     }
 
@@ -58,6 +58,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         if (senha.isBlank() || email.isBlank()) return@operar falha("Preencha e-mail e senha.")
         if (modoLocal) {
             val usuario = Repositorio.login(email, senha)
+            if (saidaPendente) return@operar
             if (usuario == null) falha("E-mail ou senha incorretos.")
             else publicar(SessaoAuth.Ativa(usuario.id))
             return@operar
@@ -95,7 +96,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             auth.criar(emailNormalizado(perfil.email), senha)
         }
         val erro = salvarComFoto(getApplication(), foto) {
-            Repositorio.cadastrarFirebase(perfil, conta, it)
+            Repositorio.cadastrarFirebase(perfil, conta, it) {
+                !saidaPendente && auth.contaAtual()?.uid == conta.uid
+            }
         }
         atualizarPerfil(conta)
         if (erro != null && _estado.value.sessao !is SessaoAuth.Ativa) {
@@ -117,7 +120,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val sessao = _estado.value.sessao as? SessaoAuth.Completar ?: return@operar
         val auth = requireNotNull(firebase)
         val conta = validarParaAcao(auth, sessao.conta.uid) ?: return@operar
-        val erro = Repositorio.vincularContaLegada(conta, senhaLocal)
+        val erro = Repositorio.vincularContaLegada(conta, senhaLocal) {
+            val atual = auth.contaAtual()
+            !saidaPendente && atual?.uid == conta.uid && atual.emailVerificado
+        }
         atualizarPerfil(conta)
         if (erro != null && _estado.value.sessao !is SessaoAuth.Ativa) falha(erro)
     }
@@ -144,10 +150,36 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         if (_estado.value.sessao is SessaoAuth.Verificar) falha("O e-mail ainda não foi verificado.")
     }
 
-    fun sair() = operar {
+    fun sair() {
+        bloquearAcesso()
+        if (_estado.value.ocupada) {
+            // Uma Task em andamento pode restaurar a sessão. Repetimos a saída ao concluí-la.
+            saidaPendente = true
+            firebase?.sair()
+        } else {
+            operar { concluirSaida() }
+        }
+    }
+
+    private suspend fun concluirSaida() {
         firebase?.sair()
         Repositorio.sair()
         publicar(SessaoAuth.Entrada)
+    }
+
+    private fun contaMudou(auth: FirebaseAuthRepository): Boolean {
+        val uid = when (val sessao = _estado.value.sessao) {
+            is SessaoAuth.Ativa -> sessao.firebaseUid
+            is SessaoAuth.Verificar -> sessao.conta.uid
+            is SessaoAuth.Completar -> sessao.conta.uid
+            else -> null
+        }
+        return uid != null && auth.contaAtual()?.uid != uid
+    }
+
+    private fun bloquearAcesso() {
+        Repositorio.bloquearSessao()
+        publicar(SessaoAuth.Revalidando)
     }
 
     fun limparMensagens() {
@@ -166,9 +198,9 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
 
     private suspend fun validarParaAcao(auth: FirebaseAuthRepository, uid: String): ContaFirebase? {
         val conta = auth.validarSessao()
-        if (conta?.uid == uid) return conta
+        if (!saidaPendente && conta?.uid == uid) return conta
         Repositorio.sair()
-        publicar(SessaoAuth.Entrada)
+        publicarSeSessaoMudou(auth)
         falha("A sessão foi alterada. Entre novamente.")
         return null
     }
@@ -187,20 +219,33 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         }
         if (conta == null) {
             Repositorio.sair()
-            publicar(SessaoAuth.Entrada)
+            publicarSeSessaoMudou(auth)
         } else {
             atualizarPerfil(conta)
         }
     }
 
+    private fun publicarSeSessaoMudou(auth: FirebaseAuthRepository) {
+        publicar(if (auth.contaAtual() == null) SessaoAuth.Entrada else SessaoAuth.Revalidar)
+    }
+
     private suspend fun atualizarPerfil(conta: ContaFirebase) {
-        val usuario = if (conta.emailVerificado) Repositorio.ativarFirebase(conta.uid) else {
+        val auth = requireNotNull(firebase)
+        if (saidaPendente || auth.contaAtual()?.uid != conta.uid) {
+            Repositorio.sair()
+            publicarSeSessaoMudou(auth)
+            return
+        }
+        val usuario = if (conta.emailVerificado) Repositorio.ativarFirebase(conta.uid) {
+            val atual = auth.contaAtual()
+            atual?.uid == conta.uid && atual.emailVerificado
+        } else {
             Repositorio.sair()
             null
         }
-        if (firebase?.contaAtual()?.uid != conta.uid) {
+        if (saidaPendente || auth.contaAtual()?.uid != conta.uid) {
             Repositorio.sair()
-            publicar(SessaoAuth.Entrada)
+            publicarSeSessaoMudou(auth)
         } else {
             publicar(sessaoFirebase(conta, usuario?.id))
         }
@@ -222,21 +267,32 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         if (_estado.value.ocupada) return
         _estado.update { it.copy(ocupada = true, erro = null, aviso = null, cadastroLocalConcluido = false) }
         viewModelScope.launch {
+            val uidInicial = firebase?.contaAtual()?.uid
             try {
                 acao()
             } catch (erro: CancellationException) {
                 throw erro
             } catch (erro: Exception) {
+                if (saidaPendente) return@launch
                 val auth = firebase
                 val conta = auth?.contaAtual()
-                val sessaoInvalidada = erro is FirebaseAuthInvalidUserException &&
+                val codigoErroUsuario = (erro as? FirebaseAuthInvalidUserException)?.errorCode
+                val contaTrocada = uidInicial != null && conta != null && conta.uid != uidInicial
+                val sessaoInvalidada = codigoErroUsuario != null &&
                     (conta != null || _estado.value.sessao != SessaoAuth.Entrada)
+                if (contaTrocada) {
+                    Repositorio.sair()
+                    publicar(SessaoAuth.Revalidar)
+                    falha("A sessão foi alterada. Confirme sua conta e tente novamente.")
+                    return@launch
+                }
                 if (sessaoInvalidada) {
                     auth?.sair()
                     Repositorio.sair()
                     publicar(SessaoAuth.Entrada)
                 } else if (conta != null && (_estado.value.sessao == SessaoAuth.Entrada ||
                         _estado.value.sessao == SessaoAuth.Inicializando ||
+                        _estado.value.sessao == SessaoAuth.Revalidando ||
                         _estado.value.sessao is SessaoAuth.Ativa)
                 ) {
                     Repositorio.sair()
@@ -244,14 +300,19 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 } else if (_estado.value.sessao == SessaoAuth.Inicializando) {
                     publicar(SessaoAuth.Entrada)
                 }
-                falha(if (sessaoInvalidada && erro is FirebaseAuthInvalidUserException &&
-                    erro.errorCode == "ERROR_USER_NOT_FOUND"
+                falha(if (sessaoInvalidada && codigoErroUsuario == "ERROR_USER_NOT_FOUND"
                 ) "Sua sessão deixou de ser válida. Entre novamente."
                 else mensagemAutenticacao(erro))
             } finally {
-                if (firebase != null && firebase.contaAtual() == null && _estado.value.sessao is SessaoAuth.Ativa) {
+                if (saidaPendente) {
+                    saidaPendente = false
+                    concluirSaida()
+                } else if (_estado.value.sessao == SessaoAuth.Revalidando ||
+                    (firebase != null && contaMudou(firebase))
+                ) {
                     Repositorio.sair()
-                    publicar(SessaoAuth.Entrada)
+                    if (firebase == null) publicar(SessaoAuth.Entrada)
+                    else publicarSeSessaoMudou(firebase)
                 }
                 _estado.update { it.copy(ocupada = false) }
             }

@@ -6,6 +6,7 @@ internal sealed interface SessaoAuth {
     data object Inicializando : SessaoAuth
     data object Indisponivel : SessaoAuth
     data object Entrada : SessaoAuth
+    data object Revalidando : SessaoAuth
     data object Revalidar : SessaoAuth
     data class Verificar(val conta: ContaFirebase) : SessaoAuth
     data class Completar(val conta: ContaFirebase) : SessaoAuth

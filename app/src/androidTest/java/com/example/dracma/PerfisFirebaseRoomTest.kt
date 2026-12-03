@@ -59,6 +59,10 @@ class PerfisFirebaseRoomTest {
             assertNull(repo.ativarFirebase(contaNova.uid))
             assertNotNull(repo.cadastrarFirebase(novo.copy(documento = "inválido"), contaNova, null))
             assertNull(dao.usuario(novo.email))
+            var verificacoes = 0
+            assertNotNull(repo.cadastrarFirebase(novo, contaNova, null) { ++verificacoes == 1 })
+            assertEquals(2, verificacoes)
+            assertNull(dao.usuario(novo.email))
             assertNull(repo.cadastrarFirebase(novo, contaNova, null))
             assertNotNull(repo.cadastrarFirebase(novo, contaNova, null))
             assertEquals(novo.email, repo.ativarFirebase(contaNova.uid)?.email)
@@ -75,6 +79,39 @@ class PerfisFirebaseRoomTest {
                 assertNull(dao.usuario(outro.email)?.firebaseUid)
             }
             assertEquals(novoId, dao.usuarioFirebase(contaNova.uid)?.id)
+        } finally {
+            banco.close()
+            pasta.deleteRecursively()
+        }
+    }
+
+    @Test fun sessaoPendenteOuTrocadaBloqueiaOperacoesPrivadas() = runBlocking {
+        val contexto = InstrumentationRegistry.getInstrumentation().targetContext
+        val pasta = File.createTempFile("teste-sessao-", ".tmp", contexto.cacheDir).apply {
+            check(delete() && mkdir())
+        }
+        val banco = Room.inMemoryDatabaseBuilder(contexto, DracmaDatabase::class.java).build()
+        val repo = RepositorioLocal()
+        try {
+            repo.iniciar(contexto, banco, File(pasta, "ausente.json"), File(pasta, "credenciais.json"))
+            val dao = banco.dao()
+            dao.vincularFirebase(1, "uid-cliente")
+            var uidAtual = "uid-cliente"
+            assertNotNull(repo.ativarFirebase("uid-cliente") { uidAtual == "uid-cliente" })
+            assertNotNull(repo.abrirConversa(2))
+            assertEquals(1, repo.minhasConversas().size)
+
+            repo.bloquearSessao()
+            assertNull(repo.usuarioLogado)
+            assertTrue(repo.minhasConversas().isEmpty())
+            assertNotNull(repo.atualizarMinhaFoto("indevida.img"))
+            assertNull(dao.usuarioFirebase("uid-cliente")?.foto)
+
+            assertNotNull(repo.ativarFirebase("uid-cliente") { uidAtual == "uid-cliente" })
+            uidAtual = "outra-conta"
+            assertNull(repo.usuarioLogado)
+            assertTrue(repo.minhasConversas().isEmpty())
+            assertNull(repo.ativarFirebase("uid-cliente") { uidAtual == "uid-cliente" })
         } finally {
             banco.close()
             pasta.deleteRecursively()

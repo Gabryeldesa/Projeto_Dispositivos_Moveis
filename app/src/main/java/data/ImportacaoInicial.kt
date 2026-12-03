@@ -1,6 +1,10 @@
 package data
 
+import android.content.Context
+import android.util.Log
+import androidx.room.Room
 import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
 import model.Categoria
 import model.Dinheiro
 import model.Endereco
@@ -20,6 +24,52 @@ internal suspend fun prepararBanco(banco: DracmaDatabase, legado: File, credenci
             dao.inserir(InicializacaoRow())
         }
     }
+}
+
+internal suspend fun removerLegadoConfirmado(
+    context: Context, banco: DracmaDatabase, legado: File, credenciais: CredenciaisLocais
+) {
+    try {
+        if (!legado.exists()) return
+        // A marca de inicialização também existe nos bancos com dados de demonstração.
+        val referencia = Room.inMemoryDatabaseBuilder(context, DracmaDatabase::class.java).build()
+        val confirmado = try {
+            val esperado = referencia.dao()
+            val senhas = importarLegado(esperado, JSONObject(legado.readText()))
+            banco.withTransaction {
+                val atual = banco.dao()
+                val usuarios = esperado.usuarios()
+                atual.inicializado() &&
+                    atual.usuarios().map { it.copy(foto = null, firebaseUid = null) }.containsAll(usuarios) &&
+                    atual.enderecos().map { it.campos() }.containsAll(esperado.enderecos().map { it.campos() }) &&
+                    atual.clientes().containsAll(esperado.clientes()) &&
+                    atual.prestadores().containsAll(esperado.prestadores()) &&
+                    atual.categoriasPrestador().containsAll(esperado.categoriasPrestador()) &&
+                    atual.anuncios().containsAll(esperado.anuncios()) &&
+                    atual.avaliacoes().containsAll(esperado.avaliacoes()) &&
+                    usuarios.all { usuario ->
+                        atual.contratacoes(usuario.id).containsAll(esperado.contratacoes(usuario.id)) &&
+                            atual.conversas(usuario.id).containsAll(esperado.conversas(usuario.id)) &&
+                            atual.mensagens(usuario.id).containsAll(esperado.mensagens(usuario.id))
+                    } &&
+                    senhas.keys == usuarios.map { it.email }.toSet() &&
+                    senhas.all { (email, senha) -> credenciais.confere(email, senha) }
+            }
+        } finally {
+            referencia.close()
+        }
+        if (confirmado && !legado.delete()) {
+            Log.w("Dracma", "Não foi possível remover o arquivo legado confirmado.")
+        }
+    } catch (erro: CancellationException) {
+        throw erro
+    } catch (_: Exception) {
+        Log.w("Dracma", "Não foi possível confirmar a limpeza do arquivo legado.")
+    }
+}
+
+private fun EnderecoRow.campos(): Pair<Int, List<String>> = usuarioId to with(endereco) {
+    listOf(cep, rua, complemento, numero, bairro, cidade, estado)
 }
 
 private suspend fun importarLegado(dao: DracmaDao, raiz: JSONObject): Map<String, String> {

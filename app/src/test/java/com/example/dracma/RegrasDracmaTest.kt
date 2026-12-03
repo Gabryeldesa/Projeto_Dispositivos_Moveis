@@ -5,10 +5,14 @@ import model.Categoria
 import model.Dinheiro
 import model.Endereco
 import model.criarServico
+import model.agendamentoNaoPassou
 import model.dataValida
 import model.horaValida
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.TimeZone
 
 class RegrasDracmaTest {
     private val endereco = Endereco("74000-000", "Rua A", "", "10", "Centro", "Goiânia", "GO")
@@ -49,6 +53,21 @@ class RegrasDracmaTest {
         assertEquals(0.01, criarServico("Teste", Categoria.ENCANACAO, 0.10).calcularCashback(), 0.0)
         assertEquals(6.03, criarServico("Teste", Categoria.ELETRICISTA, 100.53).calcularCashback(), 0.0)
         assertEquals(6.04, criarServico("Teste", Categoria.ELETRICISTA, 100.53).calcularCashback(0.01), 0.0)
+    }
+
+    @Test
+    fun agendamentoComparaInstanteNoFusoLocal() {
+        val agora = GregorianCalendar(TimeZone.getTimeZone("America/Sao_Paulo")).apply {
+            clear()
+            set(2028, Calendar.MARCH, 1, 0, 0)
+        }
+        assertFalse(agendamentoNaoPassou("29022028", "2359", agora))
+        assertTrue(agendamentoNaoPassou("01032028", "0000", agora))
+        agora.add(Calendar.MILLISECOND, 1)
+        assertFalse(agendamentoNaoPassou("01032028", "0000", agora))
+        assertTrue(agendamentoNaoPassou("01032028", "0001", agora))
+        assertFalse(agendamentoNaoPassou("29022027", "1430", agora))
+        assertFalse(agendamentoNaoPassou("02032028", "2400", agora))
     }
 
     @Test

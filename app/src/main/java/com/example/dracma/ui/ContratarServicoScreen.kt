@@ -48,6 +48,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import data.Repositorio
 import androidx.compose.runtime.saveable.rememberSaveable
+import model.ERRO_AGENDAMENTO_PASSADO
+import model.agendamentoNaoPassou
 import model.dataValida
 import model.horaValida
 import java.util.UUID
@@ -145,6 +147,8 @@ fun ContratarServicoScreen(
                         erro = "Informe uma data válida (dd/mm/aaaa)."
                     } else if (!horaValida(horario)) {
                         erro = "Informe um horário válido (hh:mm)."
+                    } else if (!agendamentoNaoPassou(data, horario)) {
+                        erro = ERRO_AGENDAMENTO_PASSADO
                     } else if (!gravando && !sucesso) {
                         gravando = true
                         escopo.launch {

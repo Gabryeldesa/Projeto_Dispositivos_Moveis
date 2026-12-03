@@ -1,5 +1,8 @@
 package model
 
+import java.util.Calendar
+import java.util.GregorianCalendar
+
 // Recebem só os dígitos (ex.: "25122026" e "1430")
 internal fun dataValida(d: String): Boolean {
     if (d.length != 8 || d.any { it !in '0'..'9' }) return false
@@ -13,6 +16,23 @@ internal fun dataValida(d: String): Boolean {
         else -> 31
     }
     return dia in 1..diasNoMes
+}
+
+internal const val ERRO_AGENDAMENTO_PASSADO = "Informe uma data e horário que ainda não passaram."
+
+internal fun agendamentoNaoPassou(data: String, hora: String, agora: Calendar = Calendar.getInstance()): Boolean {
+    if (!dataValida(data) || !horaValida(hora)) return false
+    val agendamento = GregorianCalendar(agora.timeZone).apply {
+        clear()
+        isLenient = false
+        set(data.substring(4).toInt(), data.substring(2, 4).toInt() - 1, data.substring(0, 2).toInt(),
+            hora.substring(0, 2).toInt(), hora.substring(2).toInt())
+    }
+    return try {
+        agendamento.timeInMillis >= agora.timeInMillis
+    } catch (_: IllegalArgumentException) {
+        false
+    }
 }
 
 internal fun horaValida(h: String): Boolean {

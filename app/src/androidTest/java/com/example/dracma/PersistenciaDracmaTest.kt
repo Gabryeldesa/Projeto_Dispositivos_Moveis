@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import model.Categoria
 import model.Cliente
 import model.Endereco
+import model.ERRO_AGENDAMENTO_PASSADO
 import org.json.JSONException
 import org.junit.Assert.*
 import org.junit.Test
@@ -44,10 +45,13 @@ class PersistenciaDracmaTest {
 
             repo.sair()
             assertNotNull(repo.login("cliente@email.com", "1234"))
-            val repeticoes = List(2) { async { repo.contratar(anuncio.id, "mesmo-clique", "29122026", "1430", "Teste") } }
+            assertEquals(ERRO_AGENDAMENTO_PASSADO, repo.contratar(anuncio.id, "passado", "01012000", "0000", ""))
+            assertTrue(repo.minhasContratacoes().isEmpty())
+            assertEquals(0.0, (repo.usuarioLogado as Cliente).consultarSaldo(), 0.0)
+            val repeticoes = List(2) { async { repo.contratar(anuncio.id, "mesmo-clique", "29122099", "1430", "Teste") } }
             assertEquals(listOf(null, null), repeticoes.awaitAll())
             val pedido = repo.minhasContratacoes().single()
-            assertEquals("29122026", pedido.data)
+            assertEquals("29122099", pedido.data)
             assertEquals(5.03, pedido.cashback, 0.0)
             assertEquals(5.03, (repo.usuarioLogado as Cliente).consultarSaldo(), 0.0)
             assertNotNull(repo.avaliarAnuncio(pedido.id, Double.NaN))
@@ -55,7 +59,7 @@ class PersistenciaDracmaTest {
             assertNotNull(repo.avaliarAnuncio(pedido.id, 4.0))
             assertTrue(repo.minhasContratacoes().single().avaliada)
             assertEquals(3.5, repo.buscarPrestador(anuncio.prestador.id)!!.nota, 0.0)
-            assertNull(repo.contratar(anuncio.id, "segunda-compra", "30122026", "1430", ""))
+            assertNull(repo.contratar(anuncio.id, "segunda-compra", "30122099", "1430", ""))
             assertEquals(2, repo.minhasContratacoes().size)
             assertEquals(10.06, (repo.usuarioLogado as Cliente).consultarSaldo(), 0.0)
 
@@ -96,7 +100,7 @@ class PersistenciaDracmaTest {
             assertNotNull(repo.login("cliente@email.com", "1234"))
             assertEquals("Revisão", repo.minhasContratacoes().first().anuncio.servico.titulo)
             assertEquals(100.53, repo.minhasContratacoes().first().valorPago, 0.0)
-            assertNotNull(repo.contratar(anuncio.id, "anuncio-desativado", "30122026", "1430", ""))
+            assertEquals("Anúncio indisponível", repo.contratar(anuncio.id, "anuncio-desativado", "30122099", "1430", ""))
         } finally {
             banco.close()
             pasta.deleteRecursively()
@@ -132,7 +136,7 @@ class PersistenciaDracmaTest {
                 assertEquals("Mensagem antiga", repo.buscarConversa(45)?.ultimaMensagem()?.texto)
                 assertEquals(3.13, (repo.usuarioLogado as Cliente).consultarSaldo(), 0.0)
                 assertEquals(1, repo.minhasContratacoes().size)
-                assertEquals(original, legado.readText())
+                assertFalse(legado.exists())
                 assertFalse(credenciais.readText().contains("senhaLegada"))
                 assertNull(repo.avaliarAnuncio(44, 4.0))
             }
@@ -146,7 +150,7 @@ class PersistenciaDracmaTest {
                 assertNotNull(repo.login("legado@example.com", "senhaLegada"))
                 assertTrue(repo.minhasContratacoes().single().avaliada)
                 assertEquals(3.13, (repo.usuarioLogado as Cliente).consultarSaldo(), 0.0)
-                assertEquals(original, legado.readText())
+                assertFalse(legado.exists())
             }
         } finally {
             contexto.deleteDatabase(nomeBanco)
@@ -173,6 +177,33 @@ class PersistenciaDracmaTest {
             legado.writeText(legadoExemplo())
             repo.iniciar(contexto, banco, legado, credenciais)
             assertTrue(banco.dao().inicializado())
+        } finally {
+            banco.close()
+            pasta.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun preservaJsonQuandoDadosOuCredenciaisDivergem() = runBlocking {
+        val pasta = novaPasta()
+        val legado = File(pasta, "dracma.json")
+        val credenciais = File(pasta, "credenciais.json")
+        val banco = Room.inMemoryDatabaseBuilder(contexto, DracmaDatabase::class.java).build()
+        try {
+            val original = legadoExemplo()
+            legado.writeText(original)
+            RepositorioLocal().iniciar(contexto, banco, legado, credenciais)
+            assertFalse(legado.exists())
+
+            val divergente = original.replace("Mensagem antiga", "Mensagem diferente")
+            legado.writeText(divergente)
+            RepositorioLocal().iniciar(contexto, banco, legado, credenciais)
+            assertEquals(divergente, legado.readText())
+
+            legado.writeText(original)
+            data.CredenciaisLocais(credenciais).gravar(mapOf("legado@example.com" to "senhaDiferente"))
+            RepositorioLocal().iniciar(contexto, banco, legado, credenciais)
+            assertEquals(original, legado.readText())
         } finally {
             banco.close()
             pasta.deleteRecursively()

@@ -21,6 +21,8 @@ import model.Endereco
 import model.Mensagem
 import model.Prestador
 import model.Usuario
+import model.ERRO_AGENDAMENTO_PASSADO
+import model.agendamentoNaoPassou
 import model.criarServico
 import model.dataValida
 import model.horaValida
@@ -28,6 +30,7 @@ import org.json.JSONException
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.util.concurrent.atomic.AtomicReference
 
 internal object Repositorio : RepositorioLocal()
 
@@ -38,7 +41,19 @@ internal open class RepositorioLocal {
     private var pronto = false
     private var estado by mutableStateOf(EstadoRepositorio())
 
-    val usuarioLogado: Usuario? get() = estado.usuario
+    private class Acesso(val usuarioId: Int? = null, val validar: () -> Boolean)
+    private class SessaoAlterada : RuntimeException()
+    private val acesso = AtomicReference(Acesso { false })
+
+    val usuarioLogado: Usuario?
+        get() {
+            val permissao = acesso.get()
+            return estado.usuario?.takeIf { it.id == permissao.usuarioId && permissao.validar() }
+        }
+
+    fun bloquearSessao() {
+        acesso.set(Acesso { false })
+    }
 
     suspend fun iniciar(
         context: Context,
@@ -52,6 +67,7 @@ internal open class RepositorioLocal {
         try {
             prepararBanco(bancoLocal, legado, credenciaisLocais)
             val dados = bancoLocal.withTransaction { lerEstado(bancoLocal.dao(), null) }
+            removerLegadoConfirmado(context, bancoLocal, legado, credenciaisLocais)
             banco = bancoLocal
             credenciais = credenciaisLocais
             estado = dados
@@ -83,16 +99,19 @@ internal open class RepositorioLocal {
     ): String? = perfil.validar() ?: ValidacaoCadastro.validarSenha(senha, confirmacao)
         ?: cadastrar(perfil, foto, senhaLocal = senha)
 
-    suspend fun cadastrarFirebase(perfil: PerfilCadastro, conta: ContaFirebase, foto: String?): String? {
+    suspend fun cadastrarFirebase(
+        perfil: PerfilCadastro, conta: ContaFirebase, foto: String?, sessaoValida: () -> Boolean = { true }
+    ): String? {
         if (conta.uid.isBlank() || emailNormalizado(conta.email) != emailNormalizado(perfil.email)) {
             return "O e-mail do perfil deve ser o mesmo da conta autenticada."
         }
-        return perfil.validar() ?: cadastrar(perfil, foto, uid = conta.uid)
+        return perfil.validar() ?: cadastrar(perfil, foto, uid = conta.uid, sessaoValida = sessaoValida)
     }
 
     private suspend fun cadastrar(
-        perfil: PerfilCadastro, foto: String?, senhaLocal: String? = null, uid: String? = null
-    ): String? = alterar { dao, _ ->
+        perfil: PerfilCadastro, foto: String?, senhaLocal: String? = null, uid: String? = null,
+        sessaoValida: () -> Boolean = { true }
+    ): String? = alterar(sessaoValida) { dao, _ ->
         val chave = emailNormalizado(perfil.email)
         if (uid != null && dao.usuarioFirebase(uid) != null) return@alterar "O perfil já foi concluído."
         if (dao.usuario(chave) != null) {
@@ -128,7 +147,9 @@ internal open class RepositorioLocal {
             credenciais.confere(usuario.email, senha)
     }
 
-    suspend fun vincularContaLegada(conta: ContaFirebase, senha: String): String? = alterar { dao, _ ->
+    suspend fun vincularContaLegada(
+        conta: ContaFirebase, senha: String, sessaoValida: () -> Boolean = { true }
+    ): String? = alterar(sessaoValida) { dao, _ ->
         val perfil = dao.usuario(emailNormalizado(conta.email))
             ?: return@alterar "Perfil local ou senha local inválidos."
         if (perfil.firebaseUid != null || dao.usuarioFirebase(conta.uid) != null) {
@@ -144,10 +165,17 @@ internal open class RepositorioLocal {
         null
     }
 
-    suspend fun ativarFirebase(uid: String): Usuario? = executar {
-        val dao = banco.dao()
-        estado = banco.withTransaction { lerEstado(dao, dao.usuarioFirebase(uid)?.id) }
-        usuarioLogado
+    suspend fun ativarFirebase(uid: String, sessaoValida: () -> Boolean = { true }): Usuario? {
+        val acessoAnterior = acesso.get()
+        return executar {
+            val dao = banco.dao()
+            val dados = banco.withTransaction { lerEstado(dao, dao.usuarioFirebase(uid)?.id) }
+            if (!sessaoValida() || !acesso.compareAndSet(acessoAnterior, Acesso(dados.usuario?.id, sessaoValida))) {
+                return@executar null
+            }
+            estado = dados
+            usuarioLogado
+        }
     }
 
     suspend fun atualizarMinhaFoto(foto: String?): String? = alterar { dao, usuario ->
@@ -156,17 +184,25 @@ internal open class RepositorioLocal {
         null
     }
 
-    suspend fun login(email: String, senha: String): Usuario? = executar {
-        val chave = emailNormalizado(email)
-        val dao = banco.dao()
-        val usuario = dao.usuario(chave) ?: return@executar null
-        if (usuario.firebaseUid != null || !credenciais.confere(chave, senha)) return@executar null
-        estado = banco.withTransaction { lerEstado(dao, usuario.id) }
-        usuarioLogado
+    suspend fun login(email: String, senha: String): Usuario? {
+        val acessoAnterior = acesso.get()
+        return executar {
+            val chave = emailNormalizado(email)
+            val dao = banco.dao()
+            val usuario = dao.usuario(chave) ?: return@executar null
+            if (usuario.firebaseUid != null || !credenciais.confere(chave, senha)) return@executar null
+            val dados = banco.withTransaction { lerEstado(dao, usuario.id) }
+            if (!acesso.compareAndSet(acessoAnterior, Acesso(usuario.id) { true })) return@executar null
+            estado = dados
+            usuarioLogado
+        }
     }
 
-    suspend fun sair() = executar {
-        estado = estado.copy(usuario = null, pedidos = emptyList(), conversas = emptyList())
+    suspend fun sair() {
+        bloquearSessao()
+        executar {
+            estado = estado.copy(usuario = null, pedidos = emptyList(), conversas = emptyList())
+        }
     }
 
     fun buscarAnuncios(texto: String = "", categoria: Categoria? = null): List<Anuncio> {
@@ -235,6 +271,7 @@ internal open class RepositorioLocal {
         if (!dataValida(data) || !horaValida(horario)) return@alterar "Informe uma data e horário válidos"
         val anuncio = dao.anuncio(anuncioId)?.takeIf { it.ativo && it.valorCentavos in 1..Dinheiro.LIMITE_CENTAVOS }
             ?: return@alterar "Anúncio indisponível"
+        if (!agendamentoNaoPassou(data, horario)) return@alterar ERRO_AGENDAMENTO_PASSADO
         val servico = criarServico(anuncio.titulo, anuncio.categoria, Dinheiro.reais(anuncio.valorCentavos))
         val cashback = Dinheiro.cashback(anuncio.valorCentavos, servico.percentualCashback())
 
@@ -250,7 +287,8 @@ internal open class RepositorioLocal {
         null
     }
 
-    fun minhasContratacoes(): List<Contratacao> = estado.pedidos
+    fun minhasContratacoes(): List<Contratacao> =
+        if (usuarioLogado == null) emptyList() else estado.pedidos
 
     suspend fun avaliarAnuncio(contratacaoId: Int, nota: Double): String? = alterar { dao, usuario ->
         val cliente = usuario as? Cliente ?: return@alterar "Faça login como cliente para avaliar"
@@ -274,9 +312,10 @@ internal open class RepositorioLocal {
         return if (erro == null) id?.let(::buscarConversa) else null
     }
 
-    fun buscarConversa(conversaId: Int): Conversa? = estado.conversas.firstOrNull { it.id == conversaId }
+    fun buscarConversa(conversaId: Int): Conversa? = minhasConversas().firstOrNull { it.id == conversaId }
 
-    fun minhasConversas(): List<Conversa> = estado.conversas
+    fun minhasConversas(): List<Conversa> =
+        if (usuarioLogado == null) emptyList() else estado.conversas
 
     suspend fun enviarMensagem(conversaId: Int, texto: String): String? = alterar { dao, usuario ->
         val autor = usuario ?: return@alterar "Faça login para conversar"
@@ -287,26 +326,45 @@ internal open class RepositorioLocal {
         null
     }
 
-    private suspend fun alterar(operacao: suspend (DracmaDao, Usuario?) -> String?): String? = executar {
-        try {
-            val dao = banco.dao()
-            val usuario = usuarioLogado
-            var dados: EstadoRepositorio? = null
-            val erro = banco.withTransaction {
-                val resultado = operacao(dao, usuario)
-                if (resultado == null) dados = lerEstado(dao, usuario?.id)
-                resultado
+    private suspend fun alterar(
+        sessaoValida: () -> Boolean = { true },
+        operacao: suspend (DracmaDao, Usuario?) -> String?
+    ): String? {
+        val acessoInicial = acesso.get()
+        return executar {
+            try {
+                if (acesso.get() !== acessoInicial) throw SessaoAlterada()
+                val dao = banco.dao()
+                val usuario = usuarioLogado
+                var dados: EstadoRepositorio? = null
+                val erro = banco.withTransaction {
+                    if (!sessaoValida() || acesso.get() !== acessoInicial ||
+                        (usuario != null && !acessoInicial.validar())
+                    ) {
+                        throw SessaoAlterada()
+                    }
+                    val resultado = operacao(dao, usuario)
+                    if (resultado == null) dados = lerEstado(dao, usuario?.id)
+                    if (!sessaoValida() || (usuario != null &&
+                            (acesso.get() !== acessoInicial || !acessoInicial.validar()))
+                    ) {
+                        throw SessaoAlterada()
+                    }
+                    resultado
+                }
+                dados?.let { estado = it }
+                erro
+            } catch (_: SessaoAlterada) {
+                "A sessão foi alterada. Confirme sua conta e tente novamente."
+            } catch (_: SQLiteException) {
+                "Não foi possível gravar os dados. Tente novamente."
+            } catch (_: IOException) {
+                "Não foi possível gravar os dados. Tente novamente."
+            } catch (_: GeneralSecurityException) {
+                "Não foi possível gravar as credenciais locais."
+            } catch (_: JSONException) {
+                "Não foi possível ler as credenciais locais."
             }
-            dados?.let { estado = it }
-            erro
-        } catch (_: SQLiteException) {
-            "Não foi possível gravar os dados. Tente novamente."
-        } catch (_: IOException) {
-            "Não foi possível gravar os dados. Tente novamente."
-        } catch (_: GeneralSecurityException) {
-            "Não foi possível gravar as credenciais locais."
-        } catch (_: JSONException) {
-            "Não foi possível ler as credenciais locais."
         }
     }
 

@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +62,8 @@ fun HomeScreen(
     onMeusPedidos: () -> Unit,
     onMeusAnuncios: () -> Unit
 ) {
-    var aba by remember { mutableStateOf(0) }
-    var busca by remember { mutableStateOf("") }
+    var aba by rememberSaveable { mutableStateOf(0) }
+    var busca by rememberSaveable { mutableStateOf("") }
 
     // Só o cliente tem saldo; para os outros usuários mostra 0
     val saldo = (Repositorio.usuarioLogado as? Cliente)?.consultarSaldo() ?: 0.0
@@ -140,7 +141,7 @@ private fun BarraTopo(
 ) {
     val context = LocalContext.current
     var menuAberto by remember { mutableStateOf(false) }
-    var editarFoto by remember { mutableStateOf(false) }
+    var editarFoto by rememberSaveable { mutableStateOf(false) }
 
     Row(
         modifier = Modifier

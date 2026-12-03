@@ -22,10 +22,16 @@ internal class FirebaseAuthRepository private constructor(private val auth: Fire
 
     suspend fun validarSessao(): ContaFirebase? {
         val usuario = auth.currentUser ?: return null
-        usuario.reload().await()
-        val atualizado = auth.currentUser?.takeIf { it.uid == usuario.uid } ?: return null
-        atualizado.getIdToken(true).await()
-        return auth.currentUser?.takeIf { it.uid == atualizado.uid }?.conta()
+        try {
+            usuario.reload().await()
+            val atualizado = auth.currentUser?.takeIf { it.uid == usuario.uid } ?: return null
+            atualizado.getIdToken(true).await()
+            return auth.currentUser?.takeIf { it.uid == usuario.uid }?.conta()
+        } catch (erro: FirebaseAuthInvalidUserException) {
+            val uidAtual = auth.currentUser?.uid
+            if (uidAtual != null && uidAtual != usuario.uid) return null
+            throw erro
+        }
     }
 
     suspend fun enviarVerificacao(uid: String) {
