@@ -1,6 +1,6 @@
 package com.example.dracma.ui
 
-import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import android.net.Uri
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,24 +37,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
+import com.example.dracma.AuthViewModel
+import com.example.dracma.EstadoAutenticacao
 import data.CampoEndereco
-import data.Repositorio
+import data.PerfilCadastro
 import model.Endereco
 
 @Composable
-fun CadastroClienteScreen(
-    onCadastrado: () -> Unit,
+internal fun CadastroClienteScreen(
+    auth: AuthViewModel,
+    estadoAuth: EstadoAutenticacao,
+    emailAutenticado: String?,
     onPrestador: () -> Unit,
     onVoltar: () -> Unit
 ) {
-    val context = LocalContext.current
+    BackHandler(enabled = estadoAuth.ocupada) {}
 
     var nome by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -66,9 +68,7 @@ fun CadastroClienteScreen(
     var numero by rememberSaveable { mutableStateOf("") }
     var senha by remember { mutableStateOf("") }
     var confirmacao by remember { mutableStateOf("") }
-    var erro by remember { mutableStateOf<String?>(null) }
-    val escopo = rememberCoroutineScope()
-    var gravando by remember { mutableStateOf(false) }
+    val gravando = estadoAuth.ocupada
 
     Column(
         modifier = Modifier
@@ -85,6 +85,7 @@ fun CadastroClienteScreen(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Button(
                 onClick = onPrestador,
+                enabled = !gravando,
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.25f)),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
             ) {
@@ -103,7 +104,11 @@ fun CadastroClienteScreen(
 
         CampoCadastro("Nome completo", nome, { nome = it })
         Spacer(Modifier.height(8.dp))
-        CampoCadastro("Email", email, { email = it }, tipoTeclado = KeyboardType.Email)
+        if (emailAutenticado == null) {
+            CampoCadastro("Email", email, { email = it }, tipoTeclado = KeyboardType.Email)
+        } else {
+            Text(emailAutenticado, color = Color.White, modifier = Modifier.fillMaxWidth())
+        }
         Spacer(Modifier.height(8.dp))
         CampoCadastro("Nome de usuario", nomeUsuario, { nomeUsuario = it })
         Spacer(Modifier.height(8.dp))
@@ -138,11 +143,13 @@ fun CadastroClienteScreen(
         }
         Spacer(Modifier.height(8.dp))
 
-        CampoCadastro("Senha", senha, { senha = it }, senha = true)
-        Spacer(Modifier.height(8.dp))
-        CampoCadastro("Confirme sua senha", confirmacao, { confirmacao = it }, senha = true)
+        if (emailAutenticado == null) {
+            CampoCadastro("Senha", senha, { senha = it }, senha = true)
+            Spacer(Modifier.height(8.dp))
+            CampoCadastro("Confirme sua senha", confirmacao, { confirmacao = it }, senha = true)
+        }
 
-        erro?.let {
+        estadoAuth.erro?.let {
             Spacer(Modifier.height(12.dp))
             Text(it, color = CorErroTexto, fontWeight = FontWeight.Bold)
         }
@@ -150,48 +157,21 @@ fun CadastroClienteScreen(
         Spacer(Modifier.height(24.dp))
         Button(
             onClick = {
-                val enderecoAtual = enderecoCadastro
-                val cep = enderecoAtual.cep
-                val rua = enderecoAtual.rua.valor
-                val bairro = enderecoAtual.bairro.valor
-                val cidade = enderecoAtual.cidade.valor
-                val estado = enderecoAtual.estado.valor
-                if (cep.isBlank() || rua.isBlank() || numero.isBlank() ||
-                    bairro.isBlank() || cidade.isBlank() || estado.isBlank()
-                ) {
-                    erro = "Preencha o endereço completo"
-                } else {
-                    if (!gravando) {
-                        gravando = true
-                        escopo.launch {
-                            try {
-                                val resultado = salvarComFoto(context, foto) { referencia ->
-                                    Repositorio.cadastrarCliente(
-                                        nome = nome.trim(),
-                                        email = email.trim(),
-                                        nomeUsuario = nomeUsuario.trim(),
-                                        telefone = telefone.trim(),
-                                        endereco = Endereco(
-                                            cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
-                                            bairro.trim(), cidade.trim(), estado.trim().uppercase()
-                                        ),
-                                        cpf = cpf.trim(),
-                                        senha = senha,
-                                        confirmacao = confirmacao,
-                                        foto = referencia
-                                    )
-                                }
-                                erro = resultado
-                                if (resultado == null) {
-                                    Toast.makeText(context, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()
-                                    onCadastrado()
-                                }
-                            } finally {
-                                gravando = false
-                            }
-                        }
-                    }
-                }
+                val endereco = enderecoCadastro
+                auth.cadastrar(
+                    PerfilCadastro(
+                        nome = nome,
+                        email = emailAutenticado ?: email,
+                        nomeUsuario = nomeUsuario,
+                        telefone = telefone,
+                        endereco = Endereco(
+                            endereco.cep, endereco.rua.valor, complemento, numero,
+                            endereco.bairro.valor, endereco.cidade.valor, endereco.estado.valor
+                        ),
+                        documento = cpf
+                    ),
+                    senha, confirmacao, foto
+                )
             },
             enabled = !gravando,
             shape = CircleShape,
@@ -200,11 +180,12 @@ fun CadastroClienteScreen(
                 .fillMaxWidth(0.7f)
                 .height(52.dp)
         ) {
-            Text("CONFIRMAR", color = RoxoBotao, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            if (gravando) CircularProgressIndicator(Modifier.size(24.dp))
+            else Text("CONFIRMAR", color = RoxoBotao, fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
 
-        TextButton(onClick = onVoltar) {
-            Text("Voltar ao login", color = Color.White)
+        TextButton(onClick = onVoltar, enabled = !gravando) {
+            Text("Voltar", color = Color.White)
         }
     }
 }

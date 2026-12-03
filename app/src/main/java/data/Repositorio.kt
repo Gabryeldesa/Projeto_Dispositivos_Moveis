@@ -65,44 +65,89 @@ internal open class RepositorioLocal {
     suspend fun cadastrarCliente(
         nome: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
         cpf: String, senha: String, confirmacao: String, foto: String? = null
-    ): String? {
-        ValidacaoCadastro.validar(nome, email, nomeUsuario, telefone, endereco, cpf, false, senha, confirmacao)
-            ?.let { return it }
-        return cadastrar(nome, email, nomeUsuario, telefone, endereco, senha, foto) { dao, id ->
-            dao.inserir(ClienteRow(id, cpf.trim()))
-        }
-    }
+    ): String? = cadastrarLocal(
+        PerfilCadastro(nome, email, nomeUsuario, telefone, endereco, cpf), senha, confirmacao, foto
+    )
 
     suspend fun cadastrarPrestador(
         nomeEmpresa: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
         cpfCnpj: String, descricao: String, categorias: List<Categoria>, senha: String,
         confirmacao: String, areaOutros: String = "", foto: String? = null
-    ): String? {
-        ValidacaoCadastro.validar(nomeEmpresa, email, nomeUsuario, telefone, endereco, cpfCnpj, true, senha, confirmacao)
-            ?.let { return it }
-        if (categorias.isEmpty()) return "Escolha ao menos uma área de atuação"
-        if (Categoria.OUTROS in categorias && areaOutros.isBlank()) return "Descreva sua área de atuação em Outros"
-        return cadastrar(nomeEmpresa, email, nomeUsuario, telefone, endereco, senha, foto) { dao, id ->
-            dao.inserir(PrestadorRow(id, cpfCnpj.trim(), descricao.trim(), areaOutros.trim()))
-            for (categoria in categorias.distinct()) dao.inserir(CategoriaPrestadorRow(id, categoria))
+    ): String? = cadastrarLocal(
+        PerfilCadastro(nomeEmpresa, email, nomeUsuario, telefone, endereco, cpfCnpj,
+            DadosPrestador(descricao, categorias, areaOutros)), senha, confirmacao, foto
+    )
+
+    suspend fun cadastrarLocal(
+        perfil: PerfilCadastro, senha: String, confirmacao: String, foto: String?
+    ): String? = perfil.validar() ?: ValidacaoCadastro.validarSenha(senha, confirmacao)
+        ?: cadastrar(perfil, foto, senhaLocal = senha)
+
+    suspend fun cadastrarFirebase(perfil: PerfilCadastro, conta: ContaFirebase, foto: String?): String? {
+        if (conta.uid.isBlank() || emailNormalizado(conta.email) != emailNormalizado(perfil.email)) {
+            return "O e-mail do perfil deve ser o mesmo da conta autenticada."
         }
+        return perfil.validar() ?: cadastrar(perfil, foto, uid = conta.uid)
     }
 
     private suspend fun cadastrar(
-        nome: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
-        senha: String, foto: String?, inserirPerfil: suspend (DracmaDao, Int) -> Unit
+        perfil: PerfilCadastro, foto: String?, senhaLocal: String? = null, uid: String? = null
     ): String? = alterar { dao, _ ->
-        val chave = emailNormalizado(email)
-        if (dao.usuario(chave) != null) return@alterar "E-mail já cadastrado"
-        val id = dao.inserir(UsuarioRow(nome = nome.trim(), email = chave,
-            nomeUsuario = nomeUsuario.trim(), telefone = telefone.trim(), foto = foto)).toInt()
+        val chave = emailNormalizado(perfil.email)
+        if (uid != null && dao.usuarioFirebase(uid) != null) return@alterar "O perfil já foi concluído."
+        if (dao.usuario(chave) != null) {
+            return@alterar if (uid == null) "E-mail já cadastrado"
+            else "Já existe um perfil local para este e-mail. Use a opção de migrar perfil."
+        }
+        val id = dao.inserir(UsuarioRow(nome = perfil.nome.trim(), email = chave,
+            nomeUsuario = perfil.nomeUsuario.trim(), telefone = perfil.telefone.trim(),
+            foto = foto, firebaseUid = uid)).toInt()
+        val endereco = perfil.endereco
         dao.inserir(EnderecoRow(id, Endereco(
             endereco.cep.trim(), endereco.rua.trim(), endereco.complemento.trim(), endereco.numero.trim(),
             endereco.bairro.trim(), endereco.cidade.trim(), endereco.estado.trim().uppercase()
         )))
-        inserirPerfil(dao, id)
-        credenciais.gravar(mapOf(chave to senha))
+        val prestador = perfil.prestador
+        if (prestador == null) {
+            dao.inserir(ClienteRow(id, perfil.documento.trim()))
+        } else {
+            dao.inserir(PrestadorRow(id, perfil.documento.trim(), prestador.descricao.trim(), prestador.areaOutros.trim()))
+            for (categoria in prestador.categorias.distinct()) dao.inserir(CategoriaPrestadorRow(id, categoria))
+        }
+        if (senhaLocal != null) credenciais.gravar(mapOf(chave to senhaLocal))
         null
+    }
+
+    suspend fun temPerfilLocal(email: String): Boolean = executar {
+        banco.dao().usuario(emailNormalizado(email)) != null
+    }
+
+    suspend fun comprovarCredencialLegada(email: String, senha: String): Boolean = executar {
+        val usuario = banco.dao().usuario(emailNormalizado(email)) ?: return@executar false
+        RegrasAutenticacao.emailPermitido(usuario.email) && usuario.firebaseUid == null &&
+            credenciais.confere(usuario.email, senha)
+    }
+
+    suspend fun vincularContaLegada(conta: ContaFirebase, senha: String): String? = alterar { dao, _ ->
+        val perfil = dao.usuario(emailNormalizado(conta.email))
+            ?: return@alterar "Perfil local ou senha local inválidos."
+        if (perfil.firebaseUid != null || dao.usuarioFirebase(conta.uid) != null) {
+            return@alterar "Esta conta ou este perfil já está vinculado."
+        }
+        if (!conta.emailVerificado) return@alterar "Verifique o e-mail antes de vincular o perfil."
+        if (!RegrasAutenticacao.emailPermitido(perfil.email) ||
+            !RegrasAutenticacao.podeMigrar(conta, perfil.email, perfil.firebaseUid, credenciais.confere(perfil.email, senha))
+        ) {
+            return@alterar "Perfil local ou senha local inválidos."
+        }
+        if (dao.vincularFirebase(perfil.id, conta.uid) != 1) return@alterar "Não foi possível vincular o perfil."
+        null
+    }
+
+    suspend fun ativarFirebase(uid: String): Usuario? = executar {
+        val dao = banco.dao()
+        estado = banco.withTransaction { lerEstado(dao, dao.usuarioFirebase(uid)?.id) }
+        usuarioLogado
     }
 
     suspend fun atualizarMinhaFoto(foto: String?): String? = alterar { dao, usuario ->
@@ -115,7 +160,7 @@ internal open class RepositorioLocal {
         val chave = emailNormalizado(email)
         val dao = banco.dao()
         val usuario = dao.usuario(chave) ?: return@executar null
-        if (!credenciais.confere(chave, senha)) return@executar null
+        if (usuario.firebaseUid != null || !credenciais.confere(chave, senha)) return@executar null
         estado = banco.withTransaction { lerEstado(dao, usuario.id) }
         usuarioLogado
     }

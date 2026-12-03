@@ -1,16 +1,26 @@
 package com.example.dracma
 
 import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -18,6 +28,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.launch
 import androidx.navigation.NavType
@@ -39,6 +54,8 @@ import com.example.dracma.ui.ContratarServicoScreen
 import com.example.dracma.ui.DracmaTheme
 import com.example.dracma.ui.HomeScreen
 import com.example.dracma.ui.LoginScreen
+import com.example.dracma.ui.DialogoMigrarConta
+import com.example.dracma.ui.MensagensAuth
 import com.example.dracma.ui.PerfilPrestadorScreen
 import com.example.dracma.ui.ServicosCategoriaScreen
 import data.Repositorio
@@ -47,6 +64,7 @@ import model.Categoria
 // Nomes das rotas em um só lugar (evita erro de digitação nas strings)
 object Rotas {
     const val LOGIN = "login"
+    const val COMPLETAR_PERFIL = "completar_perfil"
     const val CADASTRO_CLIENTE = "cadastro_cliente"
     const val CADASTRO_PRESTADOR = "cadastro_prestador"
     const val HOME = "home"
@@ -79,11 +97,21 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val inicializacao = ViewModelProvider(this)[InicializacaoViewModel::class.java]
+        val auth = ViewModelProvider(this)[AuthViewModel::class.java]
         setContent {
             DracmaTheme {
                 val estado by inicializacao.estado.collectAsState()
                 when (estado) {
-                    EstadoInicializacao.PRONTO -> DracmaApp()
+                    EstadoInicializacao.PRONTO -> {
+                        DisposableEffect(lifecycle, auth) {
+                            val observador = LifecycleEventObserver { _, evento ->
+                                if (evento == Lifecycle.Event.ON_START) auth.revalidar()
+                            }
+                            lifecycle.addObserver(observador)
+                            onDispose { lifecycle.removeObserver(observador) }
+                        }
+                        DracmaApp(auth)
+                    }
                     EstadoInicializacao.CARREGANDO -> Centralizar { CircularProgressIndicator() }
                     EstadoInicializacao.ERRO -> Centralizar {
                         Text("Não foi possível carregar os dados do Dracma.", color = Color.White)
@@ -105,44 +133,126 @@ private fun Centralizar(conteudo: @Composable () -> Unit) {
 }
 
 @Composable
-fun DracmaApp() {
-    val usuarioId = Repositorio.usuarioLogado?.id
-    // Cada sessão recebe sua própria pilha de navegação.
-    key(usuarioId) { NavegacaoDracma(usuarioId != null) }
+private fun DracmaApp(auth: AuthViewModel) {
+    val estado by auth.estado.collectAsState()
+    when (val sessao = estado.sessao) {
+        SessaoAuth.Inicializando -> Centralizar { CircularProgressIndicator() }
+        SessaoAuth.Indisponivel -> PainelAuth {
+            Text("Firebase Authentication ainda não está configurado.", color = Color.White)
+        }
+        SessaoAuth.Revalidar -> PainelAuth {
+            Text("Não foi possível confirmar sua sessão.", color = Color.White)
+            MensagensAuth(estado)
+            Button(onClick = auth::revalidar, enabled = !estado.ocupada) { Text("Tentar novamente") }
+            Button(onClick = auth::sair, enabled = !estado.ocupada) { Text("Sair") }
+        }
+        is SessaoAuth.Verificar -> PainelAuth {
+            BackHandler(enabled = estado.ocupada) {}
+            Text("Verifique seu e-mail", color = Color.White)
+            Text(
+                "Solicite o link somente se você tem acesso a ${sessao.conta.email}.",
+                color = Color.White,
+                textAlign = TextAlign.Center
+            )
+            MensagensAuth(estado)
+            Button(onClick = auth::enviarVerificacao, enabled = !estado.ocupada) { Text("Enviar link de verificação") }
+            Button(onClick = auth::confirmarVerificacao, enabled = !estado.ocupada) { Text("Já verifiquei meu e-mail") }
+            Button(onClick = auth::sair, enabled = !estado.ocupada) { Text("Sair") }
+        }
+        SessaoAuth.Entrada -> key(SessaoAuth.Entrada) { NavegacaoAuth(auth, estado) }
+        is SessaoAuth.Completar -> key(sessao.conta.uid) { NavegacaoAuth(auth, estado, sessao.conta.email) }
+        is SessaoAuth.Ativa -> key(sessao.usuarioId, sessao.firebaseUid) { NavegacaoDracma(auth::sair) }
+    }
 }
 
 @Composable
-private fun NavegacaoDracma(logado: Boolean) {
+private fun PainelAuth(conteudo: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(FundoEscuro)
+            .verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) { conteudo() }
+}
+
+@Composable
+private fun NavegacaoAuth(auth: AuthViewModel, estado: EstadoAutenticacao, emailAutenticado: String? = null) {
+    val nav = rememberNavController()
+    val contexto = LocalContext.current
+    LaunchedEffect(estado.cadastroLocalConcluido) {
+        if (estado.cadastroLocalConcluido) {
+            Toast.makeText(contexto, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()
+            auth.limparMensagens()
+            nav.popBackStack(Rotas.LOGIN, false)
+        }
+    }
+
+    val inicio = if (emailAutenticado == null) Rotas.LOGIN else Rotas.COMPLETAR_PERFIL
+    NavHost(navController = nav, startDestination = inicio) {
+        composable(Rotas.LOGIN) {
+            LoginScreen(auth, estado, onCadastro = {
+                auth.limparMensagens()
+                nav.navigate(Rotas.CADASTRO_CLIENTE)
+            })
+        }
+        composable(Rotas.COMPLETAR_PERFIL) {
+            val email = emailAutenticado ?: return@composable
+            var migrar by remember { mutableStateOf(false) }
+            PainelAuth {
+                BackHandler(enabled = estado.ocupada) {}
+                Text("Complete seu cadastro", color = Color.White)
+                Text("Sua conta ainda precisa de um perfil neste dispositivo.", color = Color.White,
+                    textAlign = TextAlign.Center)
+                if (!migrar) MensagensAuth(estado)
+                Button(onClick = {
+                    auth.limparMensagens()
+                    nav.navigate(Rotas.CADASTRO_CLIENTE)
+                }, enabled = !estado.ocupada) { Text("Criar perfil local") }
+                Button(onClick = {
+                    auth.limparMensagens()
+                    migrar = true
+                }, enabled = !estado.ocupada) { Text("Vincular perfil local existente") }
+                Button(onClick = auth::sair, enabled = !estado.ocupada) { Text("Sair") }
+            }
+            if (migrar) {
+                DialogoMigrarConta(email, criarConta = false, estado = estado,
+                    onCriar = auth::criarContaParaMigracao, onVincular = auth::vincularPerfil) {
+                    migrar = false
+                    auth.limparMensagens()
+                }
+            }
+        }
+        composable(Rotas.CADASTRO_CLIENTE) {
+            CadastroClienteScreen(
+                auth, estado, emailAutenticado,
+                onPrestador = {
+                    auth.limparMensagens()
+                    nav.navigate(Rotas.CADASTRO_PRESTADOR)
+                },
+                onVoltar = {
+                    auth.limparMensagens()
+                    nav.popBackStack()
+                }
+            )
+        }
+        composable(Rotas.CADASTRO_PRESTADOR) {
+            CadastroPrestadorScreen(auth, estado, emailAutenticado, onVoltar = {
+                auth.limparMensagens()
+                nav.popBackStack()
+            })
+        }
+    }
+}
+
+@Composable
+private fun NavegacaoDracma(onSair: () -> Unit) {
     val nav = rememberNavController()
     val escopo = rememberCoroutineScope()
-
-    if (!logado) {
-        NavHost(navController = nav, startDestination = Rotas.LOGIN) {
-            composable(Rotas.LOGIN) {
-                LoginScreen(onCadastro = { nav.navigate(Rotas.CADASTRO_CLIENTE) })
-            }
-            composable(Rotas.CADASTRO_CLIENTE) {
-                CadastroClienteScreen(
-                    onCadastrado = { nav.popBackStack() },
-                    onPrestador = { nav.navigate(Rotas.CADASTRO_PRESTADOR) },
-                    onVoltar = { nav.popBackStack() }
-                )
-            }
-            composable(Rotas.CADASTRO_PRESTADOR) {
-                CadastroPrestadorScreen(
-                    onCadastrado = { nav.popBackStack(Rotas.LOGIN, false) },
-                    onVoltar = { nav.popBackStack() }
-                )
-            }
-
-        }
-        return
-    }
 
     NavHost(navController = nav, startDestination = Rotas.HOME) {
         composable(Rotas.HOME) {
             HomeScreen(
-                onSair = { escopo.launch { Repositorio.sair() } },
+                onSair = onSair,
                 // Clicar num anúncio do feed abre o perfil de quem oferece o serviço
                 onAnuncio = { anuncioId ->
                     val anuncio = Repositorio.buscarAnuncios().firstOrNull { it.id == anuncioId }

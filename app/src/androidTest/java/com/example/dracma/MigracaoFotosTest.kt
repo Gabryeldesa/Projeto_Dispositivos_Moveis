@@ -34,7 +34,7 @@ class MigracaoFotosTest {
         val amostra = File(pasta, "foto.png")
         var foto: String? = null
         try {
-            val anterior = criarBancoV1(nome).use { db ->
+            val anterior = criarBanco(nome, 1).use { db ->
                 assertEquals(1, db.version)
                 db.execSQL("INSERT INTO usuarios VALUES (1, 'Cliente', 'cliente@example.com', 'cliente', '62999990000')")
                 db.execSQL("INSERT INTO usuarios VALUES (2, 'Empresa', 'empresa@example.com', 'empresa', '62999990000')")
@@ -63,19 +63,20 @@ class MigracaoFotosTest {
 
             val url = "https://example.org/anuncio.png"
             val banco = Room.databaseBuilder(contexto, DracmaDatabase::class.java, nome)
-                .addMigrations(DracmaDatabase.MIGRACAO_1_2).build()
+                .addMigrations(DracmaDatabase.MIGRACAO_1_2, DracmaDatabase.MIGRACAO_2_3).build()
             try {
                 val migrado = banco.openHelper.readableDatabase
-                assertEquals(2, migrado.version)
+                assertEquals(3, migrado.version)
                 val atual = fotografarBanco({ migrado.query(it) }, anterior.colunas)
                 val colunasEsperadas = anterior.colunas.toMutableMap().apply {
-                    this["usuarios"] = getValue("usuarios") + "foto"
+                    this["usuarios"] = getValue("usuarios") + listOf("foto", "firebaseUid")
                     this["anuncios"] = getValue("anuncios") + "imagemUrl"
                 }
                 assertEquals(colunasEsperadas, atual.colunas)
                 assertEquals(anterior.registros, atual.registros)
                 assertEquals(anterior.chavesEstrangeiras, atual.chavesEstrangeiras)
-                assertEquals(anterior.indices, atual.indices)
+                assertEquals(anterior.indices, atual.indices.filterNot { it.first() == "index_usuarios_firebaseUid" })
+                assertTrue(atual.indices.any { it.first() == "index_usuarios_firebaseUid" })
                 assertTrue(linhas { migrado.query("PRAGMA foreign_key_check") }.isEmpty())
 
                 val dao = banco.dao()
@@ -103,7 +104,7 @@ class MigracaoFotosTest {
             }
 
             val reaberto = Room.databaseBuilder(contexto, DracmaDatabase::class.java, nome)
-                .addMigrations(DracmaDatabase.MIGRACAO_1_2).build()
+                .addMigrations(DracmaDatabase.MIGRACAO_1_2, DracmaDatabase.MIGRACAO_2_3).build()
             try {
                 val repo = RepositorioLocal()
                 repo.iniciar(contexto, reaberto, legado, credenciais)
@@ -126,6 +127,36 @@ class MigracaoFotosTest {
             contexto.deleteDatabase(nome)
             pasta.deleteRecursively()
         }
+    }
+
+    @Test fun migraV2ParaV3PreservandoFotosEIdentificadores() = runBlocking {
+        val nome = "teste-uid-${UUID.randomUUID()}.db"
+        try {
+            val anterior = criarBanco(nome, 2).use { db ->
+                db.execSQL("INSERT INTO usuarios VALUES (42, 'Empresa', 'empresa@example.com', 'empresa', '62999990000', 'foto.img')")
+                db.execSQL("INSERT INTO prestadores VALUES (42, '04252011000110', 'Descrição', '')")
+                db.execSQL("INSERT INTO anuncios (id, prestadorId, titulo, categoria, valorCentavos, descricao, ativo, imagemUrl) VALUES (7, 42, 'Serviço', 'ENCANACAO', 10053, 'Descrição', 1, 'https://example.org/foto.png')")
+                fotografarBanco({ db.rawQuery(it, null) })
+            }
+            val banco = Room.databaseBuilder(contexto, DracmaDatabase::class.java, nome)
+                .addMigrations(DracmaDatabase.MIGRACAO_2_3).build()
+            try {
+                val db = banco.openHelper.readableDatabase
+                val atual = fotografarBanco({ db.query(it) }, anterior.colunas)
+                assertEquals(3, db.version)
+                assertEquals(anterior.registros, atual.registros)
+                assertEquals(anterior.chavesEstrangeiras, atual.chavesEstrangeiras)
+                assertNull(banco.dao().usuario("empresa@example.com")?.firebaseUid)
+                assertEquals(1, banco.dao().vincularFirebase(42, "uid-teste"))
+                assertEquals(42, banco.dao().usuarioFirebase("uid-teste")?.id)
+                assertTrue(linhas { db.query("PRAGMA foreign_key_check") }.isEmpty())
+            } finally {
+                banco.close()
+            }
+        } finally {
+            contexto.deleteDatabase(nome)
+        }
+        Unit
     }
 
     private data class EstadoBanco(
@@ -164,11 +195,11 @@ class MigracaoFotosTest {
         }
     }
 
-    // Usa o DDL exportado pelo Room 1 e deixa o Room 2 validar a migração real ao abrir.
-    private fun criarBancoV1(nome: String): SQLiteDatabase {
+    // Abre o DDL exportado pela versão anterior para testar a migração ao abrir com o Room atual.
+    private fun criarBanco(nome: String, versao: Int): SQLiteDatabase {
         val arquivo = contexto.getDatabasePath(nome)
         arquivo.parentFile?.mkdirs()
-        val schema = instrumentacao.context.assets.open("data.DracmaDatabase/1.json").bufferedReader()
+        val schema = instrumentacao.context.assets.open("data.DracmaDatabase/$versao.json").bufferedReader()
             .use { JSONObject(it.readText()).getJSONObject("database") }
         val db = SQLiteDatabase.openOrCreateDatabase(arquivo, null)
         try {
@@ -184,7 +215,7 @@ class MigracaoFotosTest {
             }
             val queries = schema.getJSONArray("setupQueries")
             for (i in 0 until queries.length()) db.execSQL(queries.getString(i))
-            db.version = 1
+            db.version = versao
             return db
         } catch (erro: Exception) {
             db.close()

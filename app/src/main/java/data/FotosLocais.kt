@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -13,6 +14,26 @@ import java.util.UUID
 
 internal fun urlImagemHttps(valor: String): String? = valor.trim().takeIf { it.length <= 2048 }
     ?.toHttpUrlOrNull()?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() }?.toString()
+
+internal suspend fun salvarComFoto(
+    contexto: Context, uri: Uri?, gravar: suspend (String?) -> String?
+): String? = withContext(NonCancellable) {
+    val referencia = try {
+        uri?.let { FotosLocais.salvar(contexto, it) }
+    } catch (_: IOException) {
+        return@withContext "Escolha uma imagem válida de até 15 MB."
+    } catch (_: SecurityException) {
+        return@withContext "O acesso à foto expirou. Selecione a imagem novamente."
+    }
+    var salvo = false
+    try {
+        val erro = gravar(referencia)
+        salvo = erro == null
+        erro
+    } finally {
+        if (!salvo) FotosLocais.remover(contexto, referencia)
+    }
+}
 
 internal object FotosLocais {
     private const val LIMITE_BYTES = 15L * 1024 * 1024

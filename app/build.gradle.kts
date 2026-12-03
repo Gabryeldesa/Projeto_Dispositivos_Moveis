@@ -4,6 +4,23 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val arquivoFirebase = layout.projectDirectory.file("google-services.json").asFile
+val exigirFirebase = providers.gradleProperty("dracmaFirebase").orNull == "true"
+val usarFirebase = arquivoFirebase.exists() || exigirFirebase
+
+if (usarFirebase) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    val exigirConfiguracaoRelease = tasks.register("exigirConfiguracaoFirebaseRelease") {
+        doLast {
+            error("Coloque o google-services.json do Dracma em app/ para gerar uma versão release.")
+        }
+    }
+    tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+        dependsOn(exigirConfiguracaoRelease)
+    }
+}
+
 android {
     namespace = "com.example.dracma"
     compileSdk {
@@ -16,6 +33,8 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("boolean", "FIREBASE_ATIVO", usarFirebase.toString())
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -36,6 +55,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -44,6 +64,8 @@ ksp {
 }
 
 dependencies {
+    implementation(libs.firebase.auth)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp)

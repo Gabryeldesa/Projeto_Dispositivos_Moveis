@@ -1,6 +1,5 @@
 package com.example.dracma.ui
 
-import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,30 +19,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import data.FotosLocais
 import data.Repositorio
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.IOException
+import data.salvarComFoto
 
-internal suspend fun salvarComFoto(
-    contexto: Context, uri: Uri?, gravar: suspend (String?) -> String?
-): String? = withContext(NonCancellable) {
-    val referencia = try {
-        uri?.let { FotosLocais.salvar(contexto, it) }
-    } catch (_: IOException) {
-        return@withContext "Escolha uma imagem válida de até 15 MB."
-    } catch (_: SecurityException) {
-        return@withContext "O acesso à foto expirou. Selecione a imagem novamente."
-    }
-    var salvo = false
-    try {
-        val erro = gravar(referencia)
-        salvo = erro == null
-        erro
-    } finally {
-        if (!salvo) FotosLocais.remover(contexto, referencia)
-    }
-}
+
 
 @Composable
 internal fun DialogoMinhaFoto(fotoAtual: String?, aoFechar: () -> Unit) {

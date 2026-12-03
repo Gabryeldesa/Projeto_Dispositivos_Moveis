@@ -14,12 +14,27 @@ internal object ValidacaoCadastro {
         "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"
     )
 
+    fun emailValido(valor: String): Boolean =
+        valor.trim().let { it.length <= 254 && email.matches(it) }
+
+    fun validarSenha(senha: String, confirmacao: String): String? = when {
+        senha.length !in 8..128 || senha.isBlank() -> "Use uma senha de 8 a 128 caracteres"
+        senha != confirmacao -> "As senhas não conferem"
+        else -> null
+    }
+
     fun validar(
         nome: String, email: String, usuario: String, telefone: String, endereco: Endereco,
         documento: String, prestador: Boolean, senha: String, confirmacao: String
+    ): String? = validarPerfil(nome, email, usuario, telefone, endereco, documento, prestador)
+        ?: validarSenha(senha, confirmacao)
+
+    fun validarPerfil(
+        nome: String, email: String, usuario: String, telefone: String, endereco: Endereco,
+        documento: String, prestador: Boolean
     ): String? = when {
         nome.trim().length !in 2..100 -> "Informe um nome válido"
-        email.trim().length > 254 || !this.email.matches(email.trim()) -> "Digite um e-mail válido"
+        !emailValido(email) -> "Digite um e-mail válido"
         !nomeUsuario.matches(usuario.trim()) -> "Use de 3 a 40 letras, números, pontos, hífens ou sublinhados no nome de usuário"
         !this.telefone.matches(telefone.trim()) -> "Informe um telefone válido com DDD"
         !documentoValido(documento, prestador) -> if (prestador) "Informe um CPF ou CNPJ válido" else "Informe um CPF válido"
@@ -27,8 +42,6 @@ internal object ValidacaoCadastro {
         listOf(endereco.rua, endereco.numero, endereco.bairro, endereco.cidade).any { it.isBlank() } ->
             "Preencha o endereço completo"
         endereco.estado.trim().uppercase() !in estados -> "Informe uma UF válida"
-        senha.length !in 8..128 || senha.isBlank() -> "Use uma senha de 8 a 128 caracteres"
-        senha != confirmacao -> "As senhas não conferem"
         else -> null
     }
 

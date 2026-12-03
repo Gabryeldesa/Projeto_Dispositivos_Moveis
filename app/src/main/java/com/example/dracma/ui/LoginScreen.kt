@@ -1,5 +1,6 @@
 package com.example.dracma.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -42,18 +46,33 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.dracma.R
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
-import data.Repositorio
-import kotlinx.coroutines.CancellationException
+import com.example.dracma.AuthViewModel
+import com.example.dracma.EstadoAutenticacao
 
 @Composable
-fun LoginScreen(onCadastro: () -> Unit) {
+internal fun LoginScreen(
+    auth: AuthViewModel, estado: EstadoAutenticacao, onCadastro: () -> Unit
+) {
+    BackHandler(enabled = estado.ocupada) {}
     var email by remember { mutableStateOf("") }
     var senha by remember { mutableStateOf("") }
-    var erro by remember { mutableStateOf<String?>(null) }
-    val escopo = rememberCoroutineScope()
-    var autenticando by remember { mutableStateOf(false) }
+    var recuperar by remember { mutableStateOf(false) }
+    var migrar by remember { mutableStateOf(false) }
+    val autenticando = estado.ocupada
+
+    if (recuperar) {
+        DialogoRecuperarSenha(email, estado, auth::recuperarSenha) {
+            recuperar = false
+            auth.limparMensagens()
+        }
+    }
+    if (migrar) {
+        DialogoMigrarConta(email, criarConta = true, estado = estado,
+            onCriar = auth::criarContaParaMigracao, onVincular = auth::vincularPerfil) {
+            migrar = false
+            auth.limparMensagens()
+        }
+    }
 
     val camposCores = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = Color.Black,
@@ -89,6 +108,7 @@ fun LoginScreen(onCadastro: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -119,34 +139,18 @@ fun LoginScreen(onCadastro: () -> Unit) {
                 modifier = Modifier.fillMaxWidth()
             )
 
-            erro?.let {
+            if (auth.modoLocal) {
+                Text("Demonstração local · Firebase ainda não configurado", color = Color.DarkGray, fontSize = 13.sp)
+            }
+
+            estado.erro?.takeUnless { recuperar || migrar }?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(it, color = CorErroFundoClaro)
             }
 
             Spacer(Modifier.height(20.dp))
             Button(
-                onClick = {
-                    if (email.isBlank() || senha.isBlank()) {
-                        erro = "Preencha e-mail e senha"
-                    } else {
-                        if (!autenticando) {
-                            autenticando = true
-                            escopo.launch {
-                                try {
-                                    val usuario = Repositorio.login(email, senha)
-                                    erro = if (usuario == null) "E-mail ou senha incorretos" else null
-                                } catch (cancelado: CancellationException) {
-                                    throw cancelado
-                                } catch (_: Exception) {
-                                    erro = "Não foi possível acessar as credenciais locais"
-                                } finally {
-                                    autenticando = false
-                                }
-                            }
-                        }
-                    }
-                },
+                onClick = { auth.entrar(email, senha) },
                 enabled = !autenticando,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = RoxoBotao),
@@ -154,7 +158,8 @@ fun LoginScreen(onCadastro: () -> Unit) {
                     .fillMaxWidth()
                     .height(56.dp)
             ) {
-                Text("Fazer Login", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (autenticando) CircularProgressIndicator(Modifier.size(24.dp))
+                else Text("Fazer Login", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
 
             Row(
@@ -162,9 +167,19 @@ fun LoginScreen(onCadastro: () -> Unit) {
                 horizontalArrangement = Arrangement.Center
             ) {
                 Text("Ainda não tem uma conta?", color = Color.Gray, fontSize = 13.sp)
-                TextButton(onClick = onCadastro) {
+                TextButton(onClick = onCadastro, enabled = !autenticando) {
                     Text("Cadastre-se aqui", color = RoxoBotao, fontSize = 13.sp)
                 }
+            }
+            if (!auth.modoLocal) {
+                TextButton(onClick = {
+                    auth.limparMensagens()
+                    recuperar = true
+                }, enabled = !autenticando) { Text("Esqueci minha senha", color = RoxoBotao) }
+                TextButton(onClick = {
+                    auth.limparMensagens()
+                    migrar = true
+                }, enabled = !autenticando) { Text("Migrar conta local", color = RoxoBotao) }
             }
         }
     }

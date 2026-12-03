@@ -20,12 +20,13 @@ import model.Endereco
 
 @Entity(
     tableName = "usuarios",
-    indices = [Index(value = ["email"], unique = true)]
+    indices = [Index(value = ["email"], unique = true), Index(value = ["firebaseUid"], unique = true)]
 )
 internal data class UsuarioRow(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val nome: String, val email: String, val nomeUsuario: String, val telefone: String,
-    val foto: String? = null
+    val foto: String? = null,
+    val firebaseUid: String? = null
 )
 
 @Entity(
@@ -212,6 +213,12 @@ internal interface DracmaDao {
     @Query("SELECT * FROM usuarios WHERE email = :email")
     suspend fun usuario(email: String): UsuarioRow?
 
+    @Query("SELECT * FROM usuarios WHERE firebaseUid = :uid")
+    suspend fun usuarioFirebase(uid: String): UsuarioRow?
+
+    @Query("UPDATE usuarios SET firebaseUid = :uid WHERE id = :id AND firebaseUid IS NULL")
+    suspend fun vincularFirebase(id: Int, uid: String): Int
+
     @Query("UPDATE usuarios SET foto = :foto WHERE id = :id")
     suspend fun atualizarFoto(id: Int, foto: String?)
 
@@ -252,7 +259,7 @@ internal interface DracmaDao {
         CategoriaPrestadorRow::class, AnuncioRow::class, ContratacaoRow::class,
         AvaliacaoRow::class, ConversaRow::class, MensagemRow::class, InicializacaoRow::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 internal abstract class DracmaDatabase : RoomDatabase() {
@@ -266,9 +273,16 @@ internal abstract class DracmaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRACAO_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE usuarios ADD COLUMN firebaseUid TEXT")
+                db.execSQL("CREATE UNIQUE INDEX index_usuarios_firebaseUid ON usuarios (firebaseUid)")
+            }
+        }
+
         fun abrir(context: Context): DracmaDatabase =
             Room.databaseBuilder(context.applicationContext, DracmaDatabase::class.java, "dracma.db")
-                .addMigrations(MIGRACAO_1_2)
+                .addMigrations(MIGRACAO_1_2, MIGRACAO_2_3)
                 .build()
     }
 }

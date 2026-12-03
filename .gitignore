@@ -17,3 +17,4 @@ local.properties
 *.log
 *.tmp
 *.hprof
+/app/google-services.json
