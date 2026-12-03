@@ -43,7 +43,13 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import data.Repositorio
+import androidx.compose.runtime.saveable.rememberSaveable
+import model.dataValida
+import model.horaValida
+import java.util.UUID
 import model.Anuncio
 
 // Tela 7 - Contratar serviço: resumo do anúncio, dados do agendamento e confirmação
@@ -54,11 +60,14 @@ fun ContratarServicoScreen(
     onVoltar: () -> Unit,
     onContratado: () -> Unit
 ) {
-    var data by remember { mutableStateOf("") }
-    var horario by remember { mutableStateOf("") }
-    var observacoes by remember { mutableStateOf("") }
+    var data by rememberSaveable { mutableStateOf("") }
+    var horario by rememberSaveable { mutableStateOf("") }
+    var observacoes by rememberSaveable { mutableStateOf("") }
     var erro by remember { mutableStateOf<String?>(null) }
-    var sucesso by remember { mutableStateOf(false) }
+    val escopo = rememberCoroutineScope()
+    var gravando by remember { mutableStateOf(false) }
+    var sucesso by rememberSaveable { mutableStateOf(false) }
+    val requisicao = rememberSaveable { UUID.randomUUID().toString() }
 
     val servico = anuncio.servico
     val cashback = servico.calcularCashback()
@@ -129,13 +138,19 @@ fun ContratarServicoScreen(
                         erro = "Informe uma data válida (dd/mm/aaaa)."
                     } else if (!horaValida(horario)) {
                         erro = "Informe um horário válido (hh:mm)."
-                    } else {
-                        // O Repositório devolve null quando deu certo, ou o texto do erro
-                        val resultado = Repositorio.contratar(anuncio.id)
-                        erro = resultado
-                        sucesso = resultado == null
+                    } else if (!gravando && !sucesso) {
+                        gravando = true
+                        escopo.launch {
+                            try {
+                                erro = Repositorio.contratar(anuncio.id, requisicao, data, horario, observacoes)
+                                sucesso = erro == null
+                            } finally {
+                                gravando = false
+                            }
+                        }
                     }
                 },
+                enabled = !gravando && !sucesso,
                 colors = ButtonDefaults.buttonColors(containerColor = RoxoBotao),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -251,24 +266,4 @@ private fun aplicarMascara(digitos: String, mascara: String): String {
         }
     }
     return saida.toString()
-}
-
-// Recebem só os dígitos (ex.: "25122026" e "1430")
-private fun dataValida(d: String): Boolean {
-    if (d.length != 8) return false
-    val dia = d.substring(0, 2).toInt()
-    val mes = d.substring(2, 4).toInt()
-    val ano = d.substring(4, 8).toInt()
-    if (ano < 2000 || mes !in 1..12) return false
-    val diasNoMes = when (mes) {
-        2 -> if (ano % 4 == 0 && (ano % 100 != 0 || ano % 400 == 0)) 29 else 28
-        4, 6, 9, 11 -> 30
-        else -> 31
-    }
-    return dia in 1..diasNoMes
-}
-
-private fun horaValida(h: String): Boolean {
-    if (h.length != 4) return false
-    return h.substring(0, 2).toInt() in 0..23 && h.substring(2, 4).toInt() in 0..59
 }

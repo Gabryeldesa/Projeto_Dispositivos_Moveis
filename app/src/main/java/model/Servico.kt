@@ -15,12 +15,15 @@ abstract class Servico(
     abstract fun descricaoCategoria(): String
 
     fun calcularCashback(): Double {
-        return valor * percentualCashback()
+        val centavos = requireNotNull(Dinheiro.centavos(valor))
+        return Dinheiro.reais(Dinheiro.cashback(centavos, percentualCashback()))
     }
 
     // Sobrecarga (Overload): mesmo nome, parâmetros diferentes
     fun calcularCashback(bonus: Double): Double {
-        return calcularCashback() + bonus
+        val centavosBonus = requireNotNull(Dinheiro.centavos(bonus))
+        val centavosBase = Dinheiro.cashback(requireNotNull(Dinheiro.centavos(valor)), percentualCashback())
+        return Dinheiro.reais(centavosBase + centavosBonus)
     }
 }
 

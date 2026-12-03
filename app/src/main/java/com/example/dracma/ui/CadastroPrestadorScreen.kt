@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import data.Repositorio
 import model.Categoria
 import model.Endereco
@@ -70,6 +72,8 @@ fun CadastroPrestadorScreen(
     var senha by remember { mutableStateOf("") }
     var confirmacao by remember { mutableStateOf("") }
     var erro by remember { mutableStateOf<String?>(null) }
+    val escopo = rememberCoroutineScope()
+    var gravando by remember { mutableStateOf(false) }
 
     // Lista de áreas marcadas nos checkboxes
     val selecionadas = remember { mutableStateListOf<Categoria>() }
@@ -195,29 +199,39 @@ fun CadastroPrestadorScreen(
                 ) {
                     erro = "Preencha o endereço completo"
                 } else {
-                    val resultado = Repositorio.cadastrarPrestador(
-                        nomeEmpresa = nomeEmpresa.trim(),
-                        email = email.trim(),
-                        nomeUsuario = nomeUsuario.trim(),
-                        telefone = telefone.trim(),
-                        endereco = Endereco(
-                            cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
-                            bairro.trim(), cidade.trim(), estado.trim().uppercase()
-                        ),
-                        cpfCnpj = cpfCnpj.trim(),
-                        descricao = descricao.trim(),
-                        categorias = selecionadas.toList(),
-                        senha = senha,
-                        confirmacao = confirmacao,
-                        areaOutros = if (selecionadas.contains(Categoria.OUTROS)) areaOutros.trim() else ""
-                    )
-                    erro = resultado
-                    if (resultado == null) {
-                        Toast.makeText(context, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()
-                        onCadastrado()
+                    if (!gravando) {
+                        gravando = true
+                        escopo.launch {
+                            try {
+                                val resultado = Repositorio.cadastrarPrestador(
+                                    nomeEmpresa = nomeEmpresa.trim(),
+                                    email = email.trim(),
+                                    nomeUsuario = nomeUsuario.trim(),
+                                    telefone = telefone.trim(),
+                                    endereco = Endereco(
+                                        cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
+                                        bairro.trim(), cidade.trim(), estado.trim().uppercase()
+                                    ),
+                                    cpfCnpj = cpfCnpj.trim(),
+                                    descricao = descricao.trim(),
+                                    categorias = selecionadas.toList(),
+                                    senha = senha,
+                                    confirmacao = confirmacao,
+                                    areaOutros = if (selecionadas.contains(Categoria.OUTROS)) areaOutros.trim() else ""
+                                )
+                                erro = resultado
+                                if (resultado == null) {
+                                    Toast.makeText(context, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()
+                                    onCadastrado()
+                                }
+                            } finally {
+                                gravando = false
+                            }
+                        }
                     }
                 }
             },
+            enabled = !gravando,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = Color.White),
             modifier = Modifier

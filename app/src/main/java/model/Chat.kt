@@ -38,6 +38,10 @@ class Conversa(
 
     // Descobre quem é a outra pessoa da conversa, do ponto de vista de quem está logado
     fun outroParticipante(meuId: Int): Usuario {
-        return if (meuId == cliente.id) prestador else cliente
+        return when (meuId) {
+            cliente.id -> prestador
+            prestador.id -> cliente
+            else -> error("Usuário não participa desta conversa")
+        }
     }
 }

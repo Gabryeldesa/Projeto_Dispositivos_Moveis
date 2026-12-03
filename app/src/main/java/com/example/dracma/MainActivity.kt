@@ -3,7 +3,23 @@ package com.example.dracma
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.ViewModelProvider
+import kotlinx.coroutines.launch
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -11,6 +27,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.dracma.ui.AvaliarPrestadorScreen
 import com.example.dracma.ui.MeusPedidosScreen
+import com.example.dracma.ui.FundoEscuro
+import com.example.dracma.ui.MeusAnunciosScreen
+import com.example.dracma.ui.EditarAnuncioScreen
+import com.example.dracma.ui.TelaProvisoria
 import com.example.dracma.ui.CadastroClienteScreen
 import com.example.dracma.ui.ChatScreen
 import com.example.dracma.ui.ConversasScreen
@@ -36,7 +56,10 @@ object Rotas {
     const val CHAT = "chat/{conversaId}"
     const val CONVERSAS = "conversas"
     const val MEUS_PEDIDOS = "meus_pedidos"
-    const val AVALIAR_PRESTADOR = "avaliar_prestador/{anuncioId}"
+    const val AVALIAR_PRESTADOR = "avaliar_prestador/{contratacaoId}"
+    const val MEUS_ANUNCIOS = "meus_anuncios"
+    const val NOVO_ANUNCIO = "novo_anuncio"
+    const val EDITAR_ANUNCIO = "editar_anuncio/{anuncioId}"
 
     // Telas 5 e 7
     const val SERVICOS_CATEGORIA = "servicos_categoria/{categoria}"
@@ -45,7 +68,8 @@ object Rotas {
     // Montam a rota já com o id dentro. Use estas funções na hora de navegar.
     fun perfilPrestador(id: Int) = "perfil_prestador/$id"
     fun chat(conversaId: Int) = "chat/$conversaId"
-    fun avaliarPrestador(anuncioId: Int) = "avaliar_prestador/$anuncioId"
+    fun avaliarPrestador(contratacaoId: Int) = "avaliar_prestador/$contratacaoId"
+    fun editarAnuncio(anuncioId: Int) = "editar_anuncio/$anuncioId"
     fun servicosCategoria(categoria: Categoria) = "servicos_categoria/${categoria.name}"
     fun contratar(anuncioId: Int) = "contratar/$anuncioId"
 }
@@ -54,50 +78,71 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Carrega os dados salvos (ou cria os iniciais na primeira vez)
-        Repositorio.iniciar(applicationContext)
-
+        val inicializacao = ViewModelProvider(this)[InicializacaoViewModel::class.java]
         setContent {
             DracmaTheme {
-                DracmaApp()
+                val estado by inicializacao.estado.collectAsState()
+                when (estado) {
+                    EstadoInicializacao.PRONTO -> DracmaApp()
+                    EstadoInicializacao.CARREGANDO -> Centralizar { CircularProgressIndicator() }
+                    EstadoInicializacao.ERRO -> Centralizar {
+                        Text("Não foi possível carregar os dados do Dracma.", color = Color.White)
+                        Button(onClick = inicializacao::carregar) { Text("Tentar novamente") }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
+private fun Centralizar(conteudo: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().background(FundoEscuro),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) { conteudo() }
+}
+
+@Composable
 fun DracmaApp() {
+    val usuarioId = Repositorio.usuarioLogado?.id
+    // Cada sessão recebe sua própria pilha de navegação.
+    key(usuarioId) { NavegacaoDracma(usuarioId != null) }
+}
+
+@Composable
+private fun NavegacaoDracma(logado: Boolean) {
     val nav = rememberNavController()
+    val escopo = rememberCoroutineScope()
 
-    NavHost(navController = nav, startDestination = Rotas.LOGIN) {
-        composable(Rotas.LOGIN) {
-            LoginScreen(
-                onEntrar = {
-                    nav.navigate(Rotas.HOME) { popUpTo(Rotas.LOGIN) { inclusive = true } }
-                },
-                onCadastro = { nav.navigate(Rotas.CADASTRO_CLIENTE) }
-            )
-        }
-        composable(Rotas.CADASTRO_CLIENTE) {
-            CadastroClienteScreen(
-                onCadastrado = { nav.popBackStack() },
-                onPrestador = { nav.navigate(Rotas.CADASTRO_PRESTADOR) },
-                onVoltar = { nav.popBackStack() }
-            )
-        }
-        composable(Rotas.CADASTRO_PRESTADOR) {
-            CadastroPrestadorScreen(
-                onCadastrado = { nav.popBackStack(Rotas.LOGIN, false) },
-                onVoltar = { nav.popBackStack() }
-            )
-        }
+    if (!logado) {
+        NavHost(navController = nav, startDestination = Rotas.LOGIN) {
+            composable(Rotas.LOGIN) {
+                LoginScreen(onCadastro = { nav.navigate(Rotas.CADASTRO_CLIENTE) })
+            }
+            composable(Rotas.CADASTRO_CLIENTE) {
+                CadastroClienteScreen(
+                    onCadastrado = { nav.popBackStack() },
+                    onPrestador = { nav.navigate(Rotas.CADASTRO_PRESTADOR) },
+                    onVoltar = { nav.popBackStack() }
+                )
+            }
+            composable(Rotas.CADASTRO_PRESTADOR) {
+                CadastroPrestadorScreen(
+                    onCadastrado = { nav.popBackStack(Rotas.LOGIN, false) },
+                    onVoltar = { nav.popBackStack() }
+                )
+            }
 
-        // Telas 3 e 4 - Home "Para você" e Todos os serviços (duas abas na mesma tela)
+        }
+        return
+    }
+
+    NavHost(navController = nav, startDestination = Rotas.HOME) {
         composable(Rotas.HOME) {
             HomeScreen(
-                onSair = {
-                    nav.navigate(Rotas.LOGIN) { popUpTo(Rotas.HOME) { inclusive = true } }
-                },
+                onSair = { escopo.launch { Repositorio.sair() } },
                 // Clicar num anúncio do feed abre o perfil de quem oferece o serviço
                 onAnuncio = { anuncioId ->
                     val anuncio = Repositorio.buscarAnuncios().firstOrNull { it.id == anuncioId }
@@ -107,7 +152,8 @@ fun DracmaApp() {
                 },
                 onCategoria = { categoria -> nav.navigate(Rotas.servicosCategoria(categoria)) },
                 onChat = { nav.navigate(Rotas.CONVERSAS) },
-                onMeusPedidos = { nav.navigate(Rotas.MEUS_PEDIDOS) }
+                onMeusPedidos = { nav.navigate(Rotas.MEUS_PEDIDOS) },
+                onMeusAnuncios = { nav.navigate(Rotas.MEUS_ANUNCIOS) }
             )
         }
 
@@ -130,10 +176,12 @@ fun DracmaApp() {
                 prestadorId = prestadorId,
                 onVoltar = { nav.popBackStack() },
                 onConversar = { id ->
-                    // Abre (ou reaproveita) a conversa com esse prestador e vai para o chat
-                    val conversa = Repositorio.abrirConversa(id)
-                    if (conversa != null) {
-                        nav.navigate(Rotas.chat(conversa.id))
+                    escopo.launch {
+                        Repositorio.abrirConversa(id)?.let { conversa ->
+                            if (nav.currentDestination?.route == Rotas.PERFIL_PRESTADOR) {
+                                nav.navigate(Rotas.chat(conversa.id)) { launchSingleTop = true }
+                            }
+                        }
                     }
                 },
                 // Agora usa a tela 7 de verdade (substitui o "contratar direto" temporário)
@@ -158,7 +206,11 @@ fun DracmaApp() {
             Rotas.SERVICOS_CATEGORIA,
             arguments = listOf(navArgument("categoria") { type = NavType.StringType })
         ) { entry ->
-            val categoria = Categoria.valueOf(entry.arguments?.getString("categoria") ?: "OUTROS")
+            val categoria = Categoria.entries.firstOrNull { it.name == entry.arguments?.getString("categoria") }
+            if (categoria == null) {
+                TelaProvisoria("Categoria não encontrada") { nav.popBackStack() }
+                return@composable
+            }
             ServicosCategoriaScreen(
                 categoria = categoria,
                 onVoltar = { nav.popBackStack() },
@@ -186,6 +238,8 @@ fun DracmaApp() {
                         }
                     }
                 )
+            } else {
+                TelaProvisoria("Anúncio indisponível") { nav.popBackStack() }
             }
         }
 
@@ -193,18 +247,32 @@ fun DracmaApp() {
         composable(Rotas.MEUS_PEDIDOS) {
             MeusPedidosScreen(
                 onVoltar = { nav.popBackStack() },
-                onAvaliar = { anuncioId -> nav.navigate(Rotas.avaliarPrestador(anuncioId)) }
+                onAvaliar = { contratacaoId -> nav.navigate(Rotas.avaliarPrestador(contratacaoId)) }
             )
         }
 
-        // Avaliar prestador: recebe o id do anúncio contratado
+        composable(Rotas.MEUS_ANUNCIOS) {
+            MeusAnunciosScreen(
+                onVoltar = { nav.popBackStack() },
+                onNovo = { nav.navigate(Rotas.NOVO_ANUNCIO) },
+                onEditar = { nav.navigate(Rotas.editarAnuncio(it)) }
+            )
+        }
+        composable(Rotas.NOVO_ANUNCIO) {
+            EditarAnuncioScreen(anuncioId = null, onVoltar = { nav.popBackStack() })
+        }
+        composable(Rotas.EDITAR_ANUNCIO, arguments = listOf(navArgument("anuncioId") { type = NavType.IntType })) {
+            EditarAnuncioScreen(anuncioId = it.arguments?.getInt("anuncioId") ?: 0,
+                onVoltar = { nav.popBackStack() })
+        }
+
         composable(
             route = Rotas.AVALIAR_PRESTADOR,
-            arguments = listOf(navArgument("anuncioId") { type = NavType.IntType })
+            arguments = listOf(navArgument("contratacaoId") { type = NavType.IntType })
         ) { entrada ->
-            val anuncioId = entrada.arguments?.getInt("anuncioId") ?: 0
+            val contratacaoId = entrada.arguments?.getInt("contratacaoId") ?: 0
             AvaliarPrestadorScreen(
-                anuncioId = anuncioId,
+                contratacaoId = contratacaoId,
                 onVoltar = { nav.popBackStack() },
                 onConcluido = { nav.popBackStack() }
             )

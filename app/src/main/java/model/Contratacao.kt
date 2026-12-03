@@ -6,5 +6,9 @@ class Contratacao(
     val cliente: Cliente,
     val anuncio: Anuncio,
     val valorPago: Double,
-    val cashback: Double
+    val cashback: Double,
+    val avaliada: Boolean = false,
+    val data: String = "",
+    val horario: String = "",
+    val observacoes: String = ""
 )

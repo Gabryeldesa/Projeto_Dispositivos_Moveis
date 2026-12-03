@@ -20,7 +20,7 @@ fun formatarReais(valor: Double): String {
 }
 
 fun formatarCoins(valor: Double): String {
-    return String.format(brasil, "%.1f", valor)
+    return String.format(brasil, "%.2f", valor)
 }
 
 fun formatarNota(nota: Double): String {

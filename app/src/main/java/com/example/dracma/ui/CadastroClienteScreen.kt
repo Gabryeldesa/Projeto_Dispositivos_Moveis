@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import data.Repositorio
 import model.Endereco
 
@@ -66,6 +68,8 @@ fun CadastroClienteScreen(
     var senha by remember { mutableStateOf("") }
     var confirmacao by remember { mutableStateOf("") }
     var erro by remember { mutableStateOf<String?>(null) }
+    val escopo = rememberCoroutineScope()
+    var gravando by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -148,26 +152,36 @@ fun CadastroClienteScreen(
                 ) {
                     erro = "Preencha o endereço completo"
                 } else {
-                    val resultado = Repositorio.cadastrarCliente(
-                        nome = nome.trim(),
-                        email = email.trim(),
-                        nomeUsuario = nomeUsuario.trim(),
-                        telefone = telefone.trim(),
-                        endereco = Endereco(
-                            cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
-                            bairro.trim(), cidade.trim(), estado.trim().uppercase()
-                        ),
-                        cpf = cpf.trim(),
-                        senha = senha,
-                        confirmacao = confirmacao
-                    )
-                    erro = resultado
-                    if (resultado == null) {
-                        Toast.makeText(context, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()
-                        onCadastrado()
+                    if (!gravando) {
+                        gravando = true
+                        escopo.launch {
+                            try {
+                                val resultado = Repositorio.cadastrarCliente(
+                                    nome = nome.trim(),
+                                    email = email.trim(),
+                                    nomeUsuario = nomeUsuario.trim(),
+                                    telefone = telefone.trim(),
+                                    endereco = Endereco(
+                                        cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
+                                        bairro.trim(), cidade.trim(), estado.trim().uppercase()
+                                    ),
+                                    cpf = cpf.trim(),
+                                    senha = senha,
+                                    confirmacao = confirmacao
+                                )
+                                erro = resultado
+                                if (resultado == null) {
+                                    Toast.makeText(context, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()
+                                    onCadastrado()
+                                }
+                            } finally {
+                                gravando = false
+                            }
+                        }
                     }
                 }
             },
+            enabled = !gravando,
             shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = Color.White),
             modifier = Modifier

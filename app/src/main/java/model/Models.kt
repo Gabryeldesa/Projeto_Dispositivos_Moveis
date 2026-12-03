@@ -83,17 +83,18 @@ class Cliente(
 ) : Usuario(id, nome, email, nomeUsuario, telefone, endereco) {
 
     // Encapsulamento: o saldo só pode ser alterado por dentro da classe
-    private var saldoDracCoins: Double = 0.0
+    private var saldoCentavos: Long = 0
 
     fun adicionarCoins(valor: Double) {
-        if (valor > 0) {
-            saldoDracCoins += valor
-        }
+        val centavos = Dinheiro.centavos(valor) ?: return
+        creditarCentavos(centavos)
     }
 
-    fun consultarSaldo(): Double {
-        return saldoDracCoins
+    internal fun creditarCentavos(centavos: Long) {
+        if (centavos in 0..(Dinheiro.LIMITE_CENTAVOS - saldoCentavos)) saldoCentavos += centavos
     }
+
+    fun consultarSaldo(): Double = Dinheiro.reais(saldoCentavos)
 }
 
 // Herança: Prestador também é um Usuario (o "nome" dele é o nome da empresa)

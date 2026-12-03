@@ -36,23 +36,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import data.Repositorio
 
 private val CorEstrela = Color(0xFFFFB300)
 private val TextosDaNota = listOf("Muito ruim", "Ruim", "Regular", "Bom", "Excelente")
 
 // Tela "Avaliar prestador": o cliente escolhe de 1 a 5 estrelas e envia.
-// Recebe o id do anúncio (serviço contratado) que está sendo avaliado.
+// Cada pedido admite sua própria avaliação.
 @Composable
 fun AvaliarPrestadorScreen(
-    anuncioId: Int,
+    contratacaoId: Int,
     onVoltar: () -> Unit,
     onConcluido: () -> Unit   // chamada depois que a avaliação é salva
 ) {
     val context = LocalContext.current
 
-    // Procura entre os pedidos do cliente logado o que tem esse anúncio
-    val pedido = Repositorio.minhasContratacoes().firstOrNull { it.anuncio.id == anuncioId }
+    val pedido = Repositorio.minhasContratacoes().firstOrNull { it.id == contratacaoId }
+    val escopo = rememberCoroutineScope()
+    var enviando by remember { mutableStateOf(false) }
 
     // Nota escolhida na tela (0 = ainda não escolheu). O Compose redesenha ao mudar.
     var nota by remember { mutableStateOf(0) }
@@ -119,23 +122,27 @@ fun AvaliarPrestadorScreen(
 
                 Button(
                     onClick = {
-                        // O Repositorio valida e devolve a mensagem de erro (ou null se deu certo)
-                        val erro = Repositorio.avaliarAnuncio(anuncioId, nota.toDouble())
-                        if (erro == null) {
-                            Toast.makeText(context, "Obrigado pela avaliação!", Toast.LENGTH_SHORT).show()
-                            onConcluido()
-                        } else {
-                            Toast.makeText(context, erro, Toast.LENGTH_SHORT).show()
+                        if (!enviando && !pedido.avaliada && nota > 0) {
+                            enviando = true
+                            escopo.launch {
+                                try {
+                                    val erro = Repositorio.avaliarAnuncio(contratacaoId, nota.toDouble())
+                                    Toast.makeText(context, erro ?: "Obrigado pela avaliação!", Toast.LENGTH_SHORT).show()
+                                    if (erro == null) onConcluido()
+                                } finally {
+                                    enviando = false
+                                }
+                            }
                         }
                     },
-                    enabled = nota > 0,   // só libera depois de escolher uma nota
+                    enabled = nota > 0 && !enviando && !pedido.avaliada,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(
                         disabledContainerColor = Color.White.copy(alpha = 0.15f),
                         disabledContentColor = Color.White.copy(alpha = 0.5f)
                     )
                 ) {
-                    Text("Enviar avaliação")
+                    Text(if (pedido.avaliada) "Contratação avaliada" else "Enviar avaliação")
                 }
             }
         }

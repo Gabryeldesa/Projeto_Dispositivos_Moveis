@@ -42,7 +42,7 @@ import model.Contratacao
 @Composable
 fun MeusPedidosScreen(
     onVoltar: () -> Unit,
-    onAvaliar: (Int) -> Unit   // recebe o id do anúncio que será avaliado
+    onAvaliar: (Int) -> Unit
 ) {
     // reversed(): os pedidos mais recentes aparecem primeiro
     val pedidos = Repositorio.minhasContratacoes().reversed()
@@ -67,7 +67,7 @@ fun MeusPedidosScreen(
                 items(pedidos) { pedido ->
                     CardPedido(
                         pedido = pedido,
-                        onAvaliar = { onAvaliar(pedido.anuncio.id) }
+                        onAvaliar = { onAvaliar(pedido.id) }
                     )
                 }
             }
@@ -173,9 +173,10 @@ private fun CardPedido(pedido: Contratacao, onAvaliar: () -> Unit) {
 
         Button(
             onClick = onAvaliar,
+            enabled = !pedido.avaliada,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Avaliar prestador")
+            Text(if (pedido.avaliada) "Contratação avaliada" else "Avaliar prestador")
         }
     }
 }

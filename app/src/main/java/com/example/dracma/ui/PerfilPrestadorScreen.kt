@@ -60,10 +60,8 @@ fun PerfilPrestadorScreen(
 
     val anuncios = Repositorio.anunciosDoPrestador(prestadorId)
 
-    // Nota do prestador = média das notas dos anúncios dele.
-    // Anúncios sem nenhuma avaliação (nota 0.0) ficam de fora da conta.
-    val avaliados = anuncios.filter { it.notaMedia() > 0.0 }
-    val notaGeral = if (avaliados.isEmpty()) 0.0 else avaliados.map { it.notaMedia() }.average()
+    // Cada avaliação tem o mesmo peso na média do prestador.
+    val notaGeral = prestador.nota
 
     Column(
         modifier = Modifier

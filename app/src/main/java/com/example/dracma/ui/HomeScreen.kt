@@ -50,6 +50,7 @@ import data.Repositorio
 import model.Anuncio
 import model.Categoria
 import model.Cliente
+import model.Prestador
 
 @Composable
 fun HomeScreen(
@@ -57,7 +58,8 @@ fun HomeScreen(
     onAnuncio: (Int) -> Unit,
     onCategoria: (Categoria) -> Unit,
     onChat: () -> Unit,
-    onMeusPedidos: () -> Unit = {}
+    onMeusPedidos: () -> Unit,
+    onMeusAnuncios: () -> Unit
 ) {
     var aba by remember { mutableStateOf(0) }
     var busca by remember { mutableStateOf("") }
@@ -72,7 +74,10 @@ fun HomeScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        BarraTopo(saldo = saldo, onSair = onSair, onChat = onChat, onMeusPedidos = onMeusPedidos)
+        val prestador = Repositorio.usuarioLogado is Prestador
+        BarraTopo(saldo = saldo, onSair = onSair, onChat = onChat,
+            rotuloMenu = if (prestador) "Meus anúncios" else "Meus pedidos",
+            onAbrirMenu = if (prestador) onMeusAnuncios else onMeusPedidos)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -130,7 +135,8 @@ private fun BarraTopo(
     saldo: Double,
     onSair: () -> Unit,
     onChat: () -> Unit,
-    onMeusPedidos: () -> Unit
+    rotuloMenu: String,
+    onAbrirMenu: () -> Unit
 ) {
     val context = LocalContext.current
     var menuAberto by remember { mutableStateOf(false) }
@@ -164,17 +170,16 @@ private fun BarraTopo(
             IconeTopo(Icons.Outlined.AccountCircle, "Perfil") { menuAberto = true }
             DropdownMenu(expanded = menuAberto, onDismissRequest = { menuAberto = false }) {
                 DropdownMenuItem(
-                    text = { Text("Meus pedidos") },
+                    text = { Text(rotuloMenu) },
                     onClick = {
                         menuAberto = false
-                        onMeusPedidos()
+                        onAbrirMenu()
                     }
                 )
                 DropdownMenuItem(
                     text = { Text("Sair") },
                     onClick = {
                         menuAberto = false
-                        Repositorio.sair()
                         onSair()
                     }
                 )

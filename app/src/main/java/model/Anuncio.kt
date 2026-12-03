@@ -28,7 +28,7 @@ class Anuncio(
         return if (notas.isEmpty()) 0.0 else notas.average()
     }
 
-    // Devolve uma cópia das notas (usada para salvar no arquivo)
+    // Devolve uma cópia das notas para calcular médias e montar o histórico.
     fun listaNotas(): List<Double> {
         return notas.toList()
     }

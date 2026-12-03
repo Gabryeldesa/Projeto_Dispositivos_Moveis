@@ -43,13 +43,18 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.dracma.R
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import data.Repositorio
+import kotlinx.coroutines.CancellationException
 
 @Composable
-fun LoginScreen(onEntrar: () -> Unit, onCadastro: () -> Unit) {
+fun LoginScreen(onCadastro: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var senha by remember { mutableStateOf("") }
     var erro by remember { mutableStateOf<String?>(null) }
+    val escopo = rememberCoroutineScope()
+    var autenticando by remember { mutableStateOf(false) }
 
     val camposCores = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = Color.Black,
@@ -126,15 +131,24 @@ fun LoginScreen(onEntrar: () -> Unit, onCadastro: () -> Unit) {
                     if (email.isBlank() || senha.isBlank()) {
                         erro = "Preencha e-mail e senha"
                     } else {
-                        val usuario = Repositorio.login(email.trim(), senha)
-                        if (usuario == null) {
-                            erro = "E-mail ou senha incorretos"
-                        } else {
-                            erro = null
-                            onEntrar()
+                        if (!autenticando) {
+                            autenticando = true
+                            escopo.launch {
+                                try {
+                                    val usuario = Repositorio.login(email, senha)
+                                    erro = if (usuario == null) "E-mail ou senha incorretos" else null
+                                } catch (cancelado: CancellationException) {
+                                    throw cancelado
+                                } catch (_: Exception) {
+                                    erro = "Não foi possível acessar as credenciais locais"
+                                } finally {
+                                    autenticando = false
+                                }
+                            }
                         }
                     }
                 },
+                enabled = !autenticando,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = RoxoBotao),
                 modifier = Modifier

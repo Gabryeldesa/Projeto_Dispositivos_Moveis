@@ -47,12 +47,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import data.Repositorio
 import model.Mensagem
 
 // Tela 9 - Chat
 // Conversa entre quem está logado e a outra pessoa (cliente <-> prestador).
-// Recebe o id da conversa; as mensagens vêm do Repositorio, que salva tudo no JSON.
+// O repositório só disponibiliza conversas da sessão atual.
 @Composable
 fun ChatScreen(conversaId: Int, onVoltar: () -> Unit) {
     val conversa = Repositorio.buscarConversa(conversaId)
@@ -66,8 +68,10 @@ fun ChatScreen(conversaId: Int, onVoltar: () -> Unit) {
     // Estado da tela: o que está escrito na caixa e a lista de mensagens.
     // "by remember { mutableStateOf(...) }" faz o Compose redesenhar quando muda.
     var texto by remember { mutableStateOf("") }
-    var mensagens by remember { mutableStateOf(conversa.listaMensagens()) }
+    val mensagens = conversa.listaMensagens()
     var erro by remember { mutableStateOf<String?>(null) }
+    val escopo = rememberCoroutineScope()
+    var enviando by remember { mutableStateOf(false) }
 
     val estadoLista = rememberLazyListState()
 
@@ -126,14 +130,17 @@ fun ChatScreen(conversaId: Int, onVoltar: () -> Unit) {
                 erro = null
             },
             aoEnviar = {
-                val problema = Repositorio.enviarMensagem(conversaId, texto)
-                if (problema != null) {
-                    erro = problema
-                } else {
-                    texto = ""
-                    erro = null
-                    // Relê a lista do Repositorio para a tela se atualizar
-                    mensagens = conversa.listaMensagens()
+                if (!enviando) {
+                    enviando = true
+                    val enviada = texto
+                    escopo.launch {
+                        try {
+                            erro = Repositorio.enviarMensagem(conversaId, enviada)
+                            if (erro == null && texto == enviada) texto = ""
+                        } finally {
+                            enviando = false
+                        }
+                    }
                 }
             }
         )

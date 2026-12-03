@@ -1,626 +1,333 @@
 package data
 
 import android.content.Context
+import android.database.sqlite.SQLiteException
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.room.withTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import model.Anuncio
 import model.Categoria
 import model.Cliente
 import model.Contratacao
 import model.Conversa
+import model.Dinheiro
 import model.Endereco
 import model.Mensagem
 import model.Prestador
 import model.Usuario
 import model.criarServico
-import org.json.JSONArray
-import org.json.JSONObject
+import model.dataValida
+import model.horaValida
+import org.json.JSONException
 import java.io.File
+import java.io.IOException
+import java.security.GeneralSecurityException
 
-// "object" = só existe uma instância no app inteiro.
-// Os dados ficam em memória e são gravados em um arquivo JSON a cada mudança.
-object Repositorio {
+internal object Repositorio : RepositorioLocal()
 
-    private val usuarios = mutableListOf<Usuario>()
-    private val senhas = mutableMapOf<String, String>() // email -> senha
-    private val anuncios = mutableListOf<Anuncio>()
-    private val contratacoes = mutableListOf<Contratacao>()
-    private val conversas = mutableListOf<Conversa>()
-    private var proximoId = 1
+internal open class RepositorioLocal {
+    private val mutex = Mutex()
+    private lateinit var banco: DracmaDatabase
+    private lateinit var credenciais: CredenciaisLocais
+    private var pronto = false
+    private var estado by mutableStateOf(EstadoRepositorio())
 
-    // Arquivo onde os dados são salvos (definido em iniciar)
-    private var arquivo: File? = null
+    val usuarioLogado: Usuario? get() = estado.usuario
 
-    // Nullable: null significa "ninguém logado". Só o Repositorio altera.
-    var usuarioLogado: Usuario? = null
-        private set
-
-    // ---------- Inicialização e persistência ----------
-
-    // Chamar UMA vez, no MainActivity, antes de mostrar qualquer tela
-    fun iniciar(context: Context) {
-        if (arquivo != null) return // já iniciado
-
-        val f = File(context.applicationContext.filesDir, "dracma.json")
-        arquivo = f
-
-        val carregou = f.exists() && carregar(f)
-        if (!carregou) {
-            // Primeira vez (ou arquivo ilegível): começa com os dados iniciais
-            limpar()
-            carregarDadosIniciais()
-            salvar()
-        }
-    }
-
-    private fun limpar() {
-        usuarios.clear()
-        senhas.clear()
-        anuncios.clear()
-        contratacoes.clear()
-        conversas.clear()
-        proximoId = 1
-    }
-
-    private fun enderecoParaJson(e: Endereco): JSONObject {
-        val o = JSONObject()
-        o.put("cep", e.cep)
-        o.put("rua", e.rua)
-        o.put("complemento", e.complemento)
-        o.put("numero", e.numero)
-        o.put("bairro", e.bairro)
-        o.put("cidade", e.cidade)
-        o.put("estado", e.estado)
-        return o
-    }
-
-    private fun enderecoDeJson(o: JSONObject): Endereco {
-        return Endereco(
-            cep = o.getString("cep"),
-            rua = o.getString("rua"),
-            complemento = o.getString("complemento"),
-            numero = o.getString("numero"),
-            bairro = o.getString("bairro"),
-            cidade = o.getString("cidade"),
-            estado = o.getString("estado")
-        )
-    }
-
-    // Grava tudo no arquivo. Chamada depois de cada mudança nos dados.
-    @Suppress("LanguageDetectionInspection")
-    private fun salvar() {
-        val f = arquivo ?: return
+    suspend fun iniciar(
+        context: Context,
+        bancoDeTeste: DracmaDatabase? = null,
+        legado: File = File(context.filesDir, "dracma.json"),
+        arquivoCredenciais: File = File(context.noBackupFilesDir, "credenciais-locais.json")
+    ) = executar {
+        if (pronto) return@executar
+        val bancoLocal = bancoDeTeste ?: DracmaDatabase.abrir(context)
+        val credenciaisLocais = CredenciaisLocais(arquivoCredenciais)
         try {
-            val raiz = JSONObject()
-            raiz.put("proximoId", proximoId)
-
-            val arrUsuarios = JSONArray()
-            usuarios.forEach { u ->
-                val o = JSONObject()
-                o.put("id", u.id)
-                o.put("nome", u.nome)
-                o.put("email", u.email)
-                o.put("nomeUsuario", u.nomeUsuario)
-                o.put("telefone", u.telefone)
-                o.put("endereco", enderecoParaJson(u.endereco))
-                when (u) {
-                    is Cliente -> {
-                        o.put("tipo", "cliente")
-                        o.put("cpf", u.cpf)
-                        o.put("saldo", u.consultarSaldo())
-                    }
-                    is Prestador -> {
-                        o.put("tipo", "prestador")
-                        o.put("cpfCnpj", u.cpfCnpj)
-                        o.put("descricao", u.descricao)
-                        o.put("nota", u.nota)
-                        o.put("areaOutros", u.areaOutros)
-                        val cats = JSONArray()
-                        u.categorias.forEach { cats.put(it.name) }
-                        o.put("categorias", cats)
-                    }
-                }
-                arrUsuarios.put(o)
-            }
-            raiz.put("usuarios", arrUsuarios)
-
-            val objSenhas = JSONObject()
-            senhas.forEach { (email, senha) -> objSenhas.put(email, senha) }
-            raiz.put("senhas", objSenhas)
-
-            val arrAnuncios = JSONArray()
-            anuncios.forEach { a ->
-                val o = JSONObject()
-                o.put("id", a.id)
-                o.put("prestadorId", a.prestador.id)
-                o.put("titulo", a.servico.titulo)
-                o.put("categoria", a.servico.categoria.name)
-                o.put("valor", a.servico.valor)
-                o.put("descricao", a.descricao)
-                o.put("ativo", a.ativo)
-                val notas = JSONArray()
-                a.listaNotas().forEach { notas.put(it) }
-                o.put("notas", notas)
-                arrAnuncios.put(o)
-            }
-            raiz.put("anuncios", arrAnuncios)
-
-            val arrContratacoes = JSONArray()
-            contratacoes.forEach { c ->
-                val o = JSONObject()
-                o.put("id", c.id)
-                o.put("clienteId", c.cliente.id)
-                o.put("anuncioId", c.anuncio.id)
-                o.put("valorPago", c.valorPago)
-                o.put("cashback", c.cashback)
-                arrContratacoes.put(o)
-            }
-            raiz.put("contratacoes", arrContratacoes)
-
-            val arrConversas = JSONArray()
-            conversas.forEach { c ->
-                val o = JSONObject()
-                o.put("id", c.id)
-                o.put("clienteId", c.cliente.id)
-                o.put("prestadorId", c.prestador.id)
-                val arrMensagens = JSONArray()
-                c.listaMensagens().forEach { m ->
-                    val om = JSONObject()
-                    om.put("id", m.id)
-                    om.put("autorId", m.autorId)
-                    om.put("texto", m.texto)
-                    om.put("instante", m.instante)
-                    arrMensagens.put(om)
-                }
-                o.put("mensagens", arrMensagens)
-                arrConversas.put(o)
-            }
-            raiz.put("conversas", arrConversas)
-
-            // Escreve em um arquivo temporário e troca, para não corromper o arquivo
-            val temporario = File(f.parentFile, "dracma.json.tmp")
-            temporario.writeText(raiz.toString())
-            temporario.renameTo(f)
-        } catch (e: Exception) {
-            e.printStackTrace()
+            prepararBanco(bancoLocal, legado, credenciaisLocais)
+            val dados = bancoLocal.withTransaction { lerEstado(bancoLocal.dao(), null) }
+            banco = bancoLocal
+            credenciais = credenciaisLocais
+            estado = dados
+            pronto = true
+        } catch (erro: Exception) {
+            if (bancoDeTeste == null) bancoLocal.close()
+            throw erro
         }
     }
 
-    // Lê o arquivo e recria os objetos. Devolve false se algo estiver errado.
-    private fun carregar(f: File): Boolean {
-        return try {
-            val raiz = JSONObject(f.readText())
-            limpar()
-            proximoId = raiz.getInt("proximoId")
-
-            val arrUsuarios = raiz.getJSONArray("usuarios")
-            for (i in 0 until arrUsuarios.length()) {
-                val o = arrUsuarios.getJSONObject(i)
-                val endereco = enderecoDeJson(o.getJSONObject("endereco"))
-
-                if (o.getString("tipo") == "cliente") {
-                    val cliente = Cliente(
-                        o.getInt("id"), o.getString("nome"), o.getString("email"),
-                        o.getString("nomeUsuario"), o.getString("telefone"),
-                        endereco, o.getString("cpf")
-                    )
-                    cliente.adicionarCoins(o.optDouble("saldo", 0.0))
-                    usuarios.add(cliente)
-                } else {
-                    val arrCats = o.getJSONArray("categorias")
-                    val categorias = mutableListOf<Categoria>()
-                    for (j in 0 until arrCats.length()) {
-                        categorias.add(Categoria.valueOf(arrCats.getString(j)))
-                    }
-                    usuarios.add(
-                        Prestador(
-                            id = o.getInt("id"),
-                            nomeEmpresa = o.getString("nome"),
-                            email = o.getString("email"),
-                            nomeUsuario = o.getString("nomeUsuario"),
-                            telefone = o.getString("telefone"),
-                            endereco = endereco,
-                            cpfCnpj = o.getString("cpfCnpj"),
-                            descricao = o.getString("descricao"),
-                            categorias = categorias,
-                            nota = o.optDouble("nota", 0.0),
-                            areaOutros = o.optString("areaOutros", "")
-                        )
-                    )
-                }
-            }
-
-            val objSenhas = raiz.getJSONObject("senhas")
-            objSenhas.keys().forEach { email -> senhas[email] = objSenhas.getString(email) }
-
-            val arrAnuncios = raiz.getJSONArray("anuncios")
-            for (i in 0 until arrAnuncios.length()) {
-                val o = arrAnuncios.getJSONObject(i)
-                val prestador = usuarios.filterIsInstance<Prestador>()
-                    .first { it.id == o.getInt("prestadorId") }
-                val servico = criarServico(
-                    o.getString("titulo"),
-                    Categoria.valueOf(o.getString("categoria")),
-                    o.getDouble("valor")
-                )
-                val anuncio = Anuncio(o.getInt("id"), prestador, servico, o.getString("descricao"))
-                anuncio.ativo = o.optBoolean("ativo", true)
-                val notas = o.getJSONArray("notas")
-                for (j in 0 until notas.length()) {
-                    anuncio.avaliar(notas.getDouble(j))
-                }
-                anuncios.add(anuncio)
-            }
-
-            val arrContratacoes = raiz.getJSONArray("contratacoes")
-            for (i in 0 until arrContratacoes.length()) {
-                val o = arrContratacoes.getJSONObject(i)
-                val cliente = usuarios.filterIsInstance<Cliente>()
-                    .first { it.id == o.getInt("clienteId") }
-                val anuncio = anuncios.first { it.id == o.getInt("anuncioId") }
-                contratacoes.add(
-                    Contratacao(
-                        o.getInt("id"), cliente, anuncio,
-                        o.getDouble("valorPago"), o.getDouble("cashback")
-                    )
-                )
-            }
-
-            // optJSONArray devolve null em vez de dar erro.
-            // Arquivos salvos antes do chat existir não têm essa parte, e tudo bem.
-            val arrConversas = raiz.optJSONArray("conversas")
-            if (arrConversas != null) {
-                for (i in 0 until arrConversas.length()) {
-                    val o = arrConversas.getJSONObject(i)
-                    val cliente = usuarios.filterIsInstance<Cliente>()
-                        .first { it.id == o.getInt("clienteId") }
-                    val prestador = usuarios.filterIsInstance<Prestador>()
-                        .first { it.id == o.getInt("prestadorId") }
-                    val conversa = Conversa(o.getInt("id"), cliente, prestador)
-
-                    val arrMensagens = o.getJSONArray("mensagens")
-                    for (j in 0 until arrMensagens.length()) {
-                        val om = arrMensagens.getJSONObject(j)
-                        conversa.adicionar(
-                            Mensagem(
-                                id = om.getInt("id"),
-                                autorId = om.getInt("autorId"),
-                                texto = om.getString("texto"),
-                                instante = om.getLong("instante")
-                            )
-                        )
-                    }
-                    conversas.add(conversa)
-                }
-            }
-            true
-        } catch (e: Exception) {
-            e.printStackTrace()
-            false
-        }
-    }
-
-    private fun novoId(): Int {
-        return proximoId++
-    }
-
-    // ---------- Validações ----------
-
-    private fun emailValido(email: String): Boolean {
-        return email.contains("@") && email.contains(".")
-    }
-
-    private fun buscarPorEmail(email: String): Usuario? {
-        return usuarios.firstOrNull { it.email.equals(email, ignoreCase = true) }
-    }
-
-    // Devolve a mensagem de erro, ou null quando está tudo certo
-    private fun validarAcesso(email: String, senha: String, confirmacao: String): String? {
-        if (!emailValido(email)) return "Digite um e-mail válido"
-        if (buscarPorEmail(email) != null) return "E-mail já cadastrado"
-        if (senha.length < 4) return "A senha precisa ter ao menos 4 caracteres"
-        if (senha != confirmacao) return "As senhas não conferem"
-        return null
-    }
-
-    // ---------- Cadastro ----------
-
-    fun cadastrarCliente(
-        nome: String,
-        email: String,
-        nomeUsuario: String,
-        telefone: String,
-        endereco: Endereco,
-        cpf: String,
-        senha: String,
-        confirmacao: String
+    suspend fun cadastrarCliente(
+        nome: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
+        cpf: String, senha: String, confirmacao: String
     ): String? {
-        if (nome.isBlank() || nomeUsuario.isBlank() || cpf.isBlank()) {
-            return "Preencha todos os campos obrigatórios"
+        ValidacaoCadastro.validar(nome, email, nomeUsuario, telefone, endereco, cpf, false, senha, confirmacao)
+            ?.let { return it }
+        return cadastrar(nome, email, nomeUsuario, telefone, endereco, senha) { dao, id ->
+            dao.inserir(ClienteRow(id, cpf.trim()))
         }
-        val erro = validarAcesso(email, senha, confirmacao)
-        if (erro != null) return erro
-
-        usuarios.add(Cliente(novoId(), nome, email, nomeUsuario, telefone, endereco, cpf))
-        senhas[email.lowercase()] = senha
-        salvar()
-        return null
     }
 
-    fun cadastrarPrestador(
-        nomeEmpresa: String,
-        email: String,
-        nomeUsuario: String,
-        telefone: String,
-        endereco: Endereco,
-        cpfCnpj: String,
-        descricao: String,
-        categorias: List<Categoria>,
-        senha: String,
-        confirmacao: String,
-        areaOutros: String = ""
+    suspend fun cadastrarPrestador(
+        nomeEmpresa: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
+        cpfCnpj: String, descricao: String, categorias: List<Categoria>, senha: String,
+        confirmacao: String, areaOutros: String = ""
     ): String? {
-        if (nomeEmpresa.isBlank() || nomeUsuario.isBlank() || cpfCnpj.isBlank()) {
-            return "Preencha todos os campos obrigatórios"
-        }
+        ValidacaoCadastro.validar(nomeEmpresa, email, nomeUsuario, telefone, endereco, cpfCnpj, true, senha, confirmacao)
+            ?.let { return it }
         if (categorias.isEmpty()) return "Escolha ao menos uma área de atuação"
-        if (categorias.contains(Categoria.OUTROS) && areaOutros.isBlank()) {
-            return "Descreva sua área de atuação em \"Outros\""
+        if (Categoria.OUTROS in categorias && areaOutros.isBlank()) return "Descreva sua área de atuação em Outros"
+        return cadastrar(nomeEmpresa, email, nomeUsuario, telefone, endereco, senha) { dao, id ->
+            dao.inserir(PrestadorRow(id, cpfCnpj.trim(), descricao.trim(), areaOutros.trim()))
+            for (categoria in categorias.distinct()) dao.inserir(CategoriaPrestadorRow(id, categoria))
         }
-        val erro = validarAcesso(email, senha, confirmacao)
-        if (erro != null) return erro
-
-        usuarios.add(
-            Prestador(
-                id = novoId(),
-                nomeEmpresa = nomeEmpresa,
-                email = email,
-                nomeUsuario = nomeUsuario,
-                telefone = telefone,
-                endereco = endereco,
-                cpfCnpj = cpfCnpj,
-                descricao = descricao,
-                categorias = categorias,
-                areaOutros = areaOutros.trim()
-            )
-        )
-        senhas[email.lowercase()] = senha
-        salvar()
-        return null
     }
 
-    // ---------- Login ----------
-
-    fun login(email: String, senha: String): Usuario? {
-        val usuario = buscarPorEmail(email) ?: return null
-        if (senhas[email.lowercase()] != senha) return null
-        usuarioLogado = usuario
-        return usuario
+    private suspend fun cadastrar(
+        nome: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
+        senha: String, inserirPerfil: suspend (DracmaDao, Int) -> Unit
+    ): String? = alterar { dao, _ ->
+        val chave = emailNormalizado(email)
+        if (dao.usuario(chave) != null) return@alterar "E-mail já cadastrado"
+        val id = dao.inserir(UsuarioRow(nome = nome.trim(), email = chave,
+            nomeUsuario = nomeUsuario.trim(), telefone = telefone.trim())).toInt()
+        dao.inserir(EnderecoRow(id, Endereco(
+            endereco.cep.trim(), endereco.rua.trim(), endereco.complemento.trim(), endereco.numero.trim(),
+            endereco.bairro.trim(), endereco.cidade.trim(), endereco.estado.trim().uppercase()
+        )))
+        inserirPerfil(dao, id)
+        credenciais.gravar(mapOf(chave to senha))
+        null
     }
 
-    fun sair() {
-        usuarioLogado = null
+    suspend fun login(email: String, senha: String): Usuario? = executar {
+        val chave = emailNormalizado(email)
+        val dao = banco.dao()
+        val usuario = dao.usuario(chave) ?: return@executar null
+        if (!credenciais.confere(chave, senha)) return@executar null
+        estado = banco.withTransaction { lerEstado(dao, usuario.id) }
+        usuarioLogado
     }
 
-    // ---------- Feed ----------
+    suspend fun sair() = executar {
+        estado = estado.copy(usuario = null, pedidos = emptyList(), conversas = emptyList())
+    }
 
-    // Valor padrão: sem argumentos, devolve todos os anúncios
     fun buscarAnuncios(texto: String = "", categoria: Categoria? = null): List<Anuncio> {
-        return anuncios.filter { anuncio ->
-            val bateTexto = texto.isBlank() ||
-                    anuncio.servico.titulo.contains(texto, ignoreCase = true) ||
-                    anuncio.prestador.nome.contains(texto, ignoreCase = true)
-            val bateCategoria = categoria == null || anuncio.servico.categoria == categoria
-            anuncio.ativo && bateTexto && bateCategoria
+        val termo = texto.trim()
+        return estado.anuncios.filter { anuncio ->
+            anuncio.ativo && (categoria == null || anuncio.servico.categoria == categoria) &&
+                (anuncio.servico.titulo.contains(termo, true) || anuncio.prestador.nome.contains(termo, true))
         }
     }
 
-    // Busca um prestador pelo id (usada na tela de perfil do prestador)
-    fun buscarPrestador(id: Int): Prestador? {
-        return usuarios.filterIsInstance<Prestador>().firstOrNull { it.id == id }
-    }
+    fun buscarPrestador(id: Int): Prestador? = estado.prestadores[id]
 
-    // Anúncios ativos de um prestador específico (usada na tela de perfil do prestador)
-    fun anunciosDoPrestador(id: Int): List<Anuncio> {
-        return anuncios.filter { it.prestador.id == id && it.ativo }
-    }
-
-    // ---------- Contratar, avaliar e publicar ----------
-
-    private fun buscarAnuncioPorId(id: Int): Anuncio? {
-        return anuncios.firstOrNull { it.id == id }
-    }
-
-    // Devolve a mensagem de erro, ou null quando deu certo
-    fun contratar(anuncioId: Int): String? {
-        val logado = usuarioLogado
-        if (logado == null) return "Faça login para contratar"
-        if (logado !is Cliente) return "Apenas clientes podem contratar"
-
-        val anuncio = buscarAnuncioPorId(anuncioId)
-        if (anuncio == null || !anuncio.ativo) return "Anúncio não encontrado"
-
-        val cashback = anuncio.servico.calcularCashback()
-        logado.adicionarCoins(cashback)
-        contratacoes.add(Contratacao(novoId(), logado, anuncio, anuncio.servico.valor, cashback))
-        salvar()
-        return null
-    }
-
-    fun minhasContratacoes(): List<Contratacao> {
-        val logado = usuarioLogado ?: return emptyList()
-        return contratacoes.filter { it.cliente.id == logado.id }
-    }
-
-    fun avaliarAnuncio(anuncioId: Int, nota: Double): String? {
-        val logado = usuarioLogado
-        if (logado !is Cliente) return "Faça login como cliente para avaliar"
-        if (nota < 0.0 || nota > 5.0) return "A nota deve ser de 0 a 5"
-
-        val anuncio = buscarAnuncioPorId(anuncioId) ?: return "Anúncio não encontrado"
-        val jaContratou = contratacoes.any { it.cliente.id == logado.id && it.anuncio.id == anuncio.id }
-        if (!jaContratou) return "Você só pode avaliar serviços que contratou"
-
-        anuncio.avaliar(nota)
-        salvar()
-        return null
-    }
-
-    fun publicarAnuncio(
-        titulo: String,
-        categoria: Categoria,
-        valor: Double,
-        descricao: String = ""
-    ): String? {
-        val logado = usuarioLogado
-        if (logado !is Prestador) return "Apenas prestadores podem publicar anúncios"
-        if (titulo.isBlank()) return "Informe o título do serviço"
-        if (valor <= 0.0) return "Informe um valor maior que zero"
-        if (!logado.categorias.contains(categoria)) return "Você não atua nessa categoria"
-
-        val descricaoFinal = if (descricao.isBlank()) logado.descricao else descricao
-        anuncios.add(Anuncio(novoId(), logado, criarServico(titulo, categoria, valor), descricaoFinal))
-        salvar()
-        return null
-    }
+    fun anunciosDoPrestador(id: Int): List<Anuncio> =
+        estado.anuncios.filter { it.prestador.id == id && it.ativo }
 
     fun meusAnuncios(): List<Anuncio> {
-        val logado = usuarioLogado ?: return emptyList()
-        return anuncios.filter { it.prestador.id == logado.id }
+        val usuario = usuarioLogado as? Prestador ?: return emptyList()
+        return estado.anuncios.filter { it.prestador.id == usuario.id }
     }
 
-    // ---------- Chat ----------
-
-    // Abre a conversa com um prestador. Se ainda não existir, cria na hora.
-    // Devolve null quando quem está logado não pode conversar (ninguém logado
-    // ou o id não é de um prestador).
-    fun abrirConversa(prestadorId: Int): Conversa? {
-        val logado = usuarioLogado
-        if (logado !is Cliente) return null
-
-        val prestador = buscarPrestador(prestadorId) ?: return null
-
-        // firstOrNull procura a conversa já existente desse par cliente/prestador
-        val existente = conversas.firstOrNull {
-            it.cliente.id == logado.id && it.prestador.id == prestador.id
+    suspend fun salvarAnuncio(
+        id: Int?, titulo: String, categoria: Categoria, preco: String, descricao: String
+    ): String? {
+        val centavos = Dinheiro.lerPreco(preco) ?: return "Informe um preço válido com até duas casas decimais"
+        if (titulo.isBlank() || titulo.trim().length > 120) return "Informe um título de até 120 caracteres"
+        if (descricao.length > 2000) return "Use até 2.000 caracteres na descrição"
+        return alterar { dao, usuario ->
+            val prestador = usuario as? Prestador ?: return@alterar "Apenas prestadores podem publicar anúncios"
+            if (categoria !in prestador.categorias) return@alterar "Você não atua nessa categoria"
+            val texto = descricao.trim().ifBlank { prestador.descricao }
+            if (id == null) {
+                dao.inserir(AnuncioRow(prestadorId = prestador.id, titulo = titulo.trim(),
+                    categoria = categoria, valorCentavos = centavos, descricao = texto))
+            } else {
+                val atual = dao.anuncio(id)?.takeIf { it.prestadorId == prestador.id }
+                    ?: return@alterar "Anúncio não encontrado"
+                dao.atualizar(atual.copy(titulo = titulo.trim(), categoria = categoria, valorCentavos = centavos, descricao = texto))
+            }
+            null
         }
-        if (existente != null) return existente
-
-        val nova = Conversa(novoId(), logado, prestador)
-        conversas.add(nova)
-        salvar()
-        return nova
     }
 
-    fun buscarConversa(conversaId: Int): Conversa? {
-        return conversas.firstOrNull { it.id == conversaId }
+    suspend fun removerAnuncio(id: Int): String? = alterar { dao, usuario ->
+        val prestador = usuario as? Prestador ?: return@alterar "Apenas prestadores podem remover anúncios"
+        val anuncio = dao.anuncio(id)?.takeIf { it.prestadorId == prestador.id }
+            ?: return@alterar "Anúncio não encontrado"
+        if (dao.temContratacoes(id)) dao.atualizar(anuncio.copy(ativo = false))
+        else dao.excluirAnuncio(id, prestador.id)
+        null
     }
 
-    // Devolve a mensagem de erro, ou null quando a mensagem foi enviada
-    fun enviarMensagem(conversaId: Int, texto: String): String? {
-        val logado = usuarioLogado ?: return "Faça login para conversar"
-        val conversa = buscarConversa(conversaId) ?: return "Conversa não encontrada"
-        if (texto.isBlank()) return "Digite uma mensagem"
-
-        // Só quem participa da conversa pode escrever nela
-        if (logado.id != conversa.cliente.id && logado.id != conversa.prestador.id) {
-            return "Você não participa desta conversa"
+    suspend fun contratar(
+        anuncioId: Int, requisicao: String, data: String, horario: String, observacoes: String
+    ): String? = alterar { dao, usuario ->
+        val cliente = usuario as? Cliente ?: return@alterar "Apenas clientes podem contratar"
+        if (requisicao.isBlank()) return@alterar "Contratação inválida"
+        val repetida = dao.contratacaoPorRequisicao(requisicao)
+        if (repetida != null) {
+            return@alterar if (repetida.clienteId == cliente.id && repetida.anuncioId == anuncioId) null
+            else "Contratação inválida"
         }
+        if (!dataValida(data) || !horaValida(horario)) return@alterar "Informe uma data e horário válidos"
+        val anuncio = dao.anuncio(anuncioId)?.takeIf { it.ativo && it.valorCentavos in 1..Dinheiro.LIMITE_CENTAVOS }
+            ?: return@alterar "Anúncio indisponível"
+        val servico = criarServico(anuncio.titulo, anuncio.categoria, Dinheiro.reais(anuncio.valorCentavos))
+        val cashback = Dinheiro.cashback(anuncio.valorCentavos, servico.percentualCashback())
 
-        conversa.adicionar(
-            Mensagem(
-                id = novoId(),
-                autorId = logado.id,
-                texto = texto.trim(),
-                instante = System.currentTimeMillis()
-            )
-        )
-        salvar()
-        return null
+        // O saldo e o pedido fazem parte da mesma transação.
+        if (dao.creditar(cliente.id, cashback, Dinheiro.LIMITE_CENTAVOS) != 1) {
+            return@alterar "O cashback ultrapassaria o limite de saldo"
+        }
+        dao.inserir(ContratacaoRow(
+            clienteId = cliente.id, anuncioId = anuncio.id, valorCentavos = anuncio.valorCentavos,
+            cashbackCentavos = cashback, titulo = anuncio.titulo, categoria = anuncio.categoria,
+            data = data, horario = horario, observacoes = observacoes.trim(), requisicao = requisicao
+        ))
+        null
     }
 
-    // Conversas de quem está logado, da mais recente para a mais antiga.
-    // Serve tanto para cliente quanto para prestador.
-    fun minhasConversas(): List<Conversa> {
-        val logado = usuarioLogado ?: return emptyList()
-        return conversas
-            .filter { it.cliente.id == logado.id || it.prestador.id == logado.id }
-            .sortedByDescending { it.ultimaMensagem()?.instante ?: 0L }
+    fun minhasContratacoes(): List<Contratacao> = estado.pedidos
+
+    suspend fun avaliarAnuncio(contratacaoId: Int, nota: Double): String? = alterar { dao, usuario ->
+        val cliente = usuario as? Cliente ?: return@alterar "Faça login como cliente para avaliar"
+        if (nota !in 0.0..5.0) return@alterar "A nota deve ser de 0 a 5"
+        val pedido = dao.contratacao(contratacaoId)?.takeIf { it.clienteId == cliente.id }
+            ?: return@alterar "Você só pode avaliar serviços que contratou"
+        if (dao.foiAvaliada(pedido.id)) return@alterar "Você já avaliou esta contratação"
+        dao.inserir(AvaliacaoRow(anuncioId = pedido.anuncioId, nota = nota, contratacaoId = pedido.id))
+        null
     }
 
-    // ---------- Dados iniciais (só na primeira vez; senha de todos: 1234) ----------
-
-    private fun enderecoPadrao(): Endereco {
-        return Endereco("74000-000", "Rua das Flores", "", "10", "Centro", "Aparecida de Goiânia", "GO")
+    suspend fun abrirConversa(prestadorId: Int): Conversa? {
+        var id: Int? = null
+        val erro = alterar { dao, usuario ->
+            val cliente = usuario as? Cliente ?: return@alterar "Apenas clientes podem iniciar uma conversa"
+            if (buscarPrestador(prestadorId) == null) return@alterar "Prestador não encontrado"
+            id = dao.conversaDoPar(cliente.id, prestadorId)?.id
+                ?: dao.inserir(ConversaRow(clienteId = cliente.id, prestadorId = prestadorId)).toInt()
+            null
+        }
+        return if (erro == null) id?.let(::buscarConversa) else null
     }
 
-    private fun criarPrestadorFicticio(
-        nomeEmpresa: String,
-        email: String,
-        categoria: Categoria,
-        descricao: String
-    ): Prestador {
-        val prestador = Prestador(
-            id = novoId(),
-            nomeEmpresa = nomeEmpresa,
-            email = email,
-            nomeUsuario = email.substringBefore("@"),
-            telefone = "62 90000-0000",
-            endereco = enderecoPadrao(),
-            cpfCnpj = "00.000.000/0001-00",
-            descricao = descricao,
-            categorias = listOf(categoria)
-        )
-        usuarios.add(prestador)
-        senhas[email] = "1234"
-        return prestador
+    fun buscarConversa(conversaId: Int): Conversa? = estado.conversas.firstOrNull { it.id == conversaId }
+
+    fun minhasConversas(): List<Conversa> = estado.conversas
+
+    suspend fun enviarMensagem(conversaId: Int, texto: String): String? = alterar { dao, usuario ->
+        val autor = usuario ?: return@alterar "Faça login para conversar"
+        val conversa = dao.conversaPermitida(conversaId, autor.id) ?: return@alterar "Conversa não encontrada"
+        if (texto.isBlank()) return@alterar "Digite uma mensagem"
+        dao.inserir(MensagemRow(conversaId = conversa.id, autorId = autor.id, texto = texto.trim(),
+            instante = System.currentTimeMillis()))
+        null
     }
 
-    private fun publicarFicticio(
-        prestador: Prestador,
-        titulo: String,
-        categoria: Categoria,
-        valor: Double,
-        notas: List<Double>
-    ) {
-        val anuncio = Anuncio(novoId(), prestador, criarServico(titulo, categoria, valor), prestador.descricao)
-        notas.forEach { anuncio.avaliar(it) }
-        anuncios.add(anuncio)
+    private suspend fun alterar(operacao: suspend (DracmaDao, Usuario?) -> String?): String? = executar {
+        try {
+            val dao = banco.dao()
+            val usuario = usuarioLogado
+            var dados: EstadoRepositorio? = null
+            val erro = banco.withTransaction {
+                val resultado = operacao(dao, usuario)
+                if (resultado == null) dados = lerEstado(dao, usuario?.id)
+                resultado
+            }
+            dados?.let { estado = it }
+            erro
+        } catch (_: SQLiteException) {
+            "Não foi possível gravar os dados. Tente novamente."
+        } catch (_: IOException) {
+            "Não foi possível gravar os dados. Tente novamente."
+        } catch (_: GeneralSecurityException) {
+            "Não foi possível gravar as credenciais locais."
+        } catch (_: JSONException) {
+            "Não foi possível ler as credenciais locais."
+        }
     }
 
-    private fun carregarDadosIniciais() {
-        usuarios.add(
-            Cliente(
-                novoId(), "Maria Silva", "cliente@email.com", "mariasilva",
-                "62 99999-0000", enderecoPadrao(), "000.000.000-00"
-            )
-        )
-        senhas["cliente@email.com"] = "1234"
-
-        val hidraulica = criarPrestadorFicticio(
-            "Hidráulica Silva", "hidraulica@email.com", Categoria.ENCANACAO,
-            "Conserto de vazamentos e desentupimentos"
-        )
-        val eletrica = criarPrestadorFicticio(
-            "Eletro Center", "eletro@email.com", Categoria.ELETRICISTA,
-            "Instalações e reparos elétricos residenciais"
-        )
-        val beleza = criarPrestadorFicticio(
-            "Studio Bella", "bella@email.com", Categoria.ESTETICA,
-            "Manicure, maquiagem e cabelo"
-        )
-        val limpeza = criarPrestadorFicticio(
-            "Limpa Tudo", "limpatudo@email.com", Categoria.DOMESTICOS,
-            "Limpeza geral e lavanderia"
-        )
-        val obras = criarPrestadorFicticio(
-            "Obra Certa", "obracerta@email.com", Categoria.CONSTRUCAO,
-            "Pedreiro e pintor"
-        )
-
-        publicarFicticio(hidraulica, "Conserto de vazamentos", Categoria.ENCANACAO, 150.0, listOf(5.0, 4.0))
-        publicarFicticio(hidraulica, "Desentupimento de tubulações", Categoria.ENCANACAO, 200.0, listOf(5.0))
-        publicarFicticio(eletrica, "Instalação elétrica residencial", Categoria.ELETRICISTA, 300.0, listOf(4.0, 4.0))
-        publicarFicticio(beleza, "Manicure e pedicure", Categoria.ESTETICA, 80.0, listOf(5.0, 5.0))
-        publicarFicticio(limpeza, "Limpeza geral", Categoria.DOMESTICOS, 120.0, listOf(4.0, 5.0))
-        publicarFicticio(obras, "Pintura de paredes", Categoria.CONSTRUCAO, 450.0, emptyList())
+    private suspend fun <T> executar(operacao: suspend () -> T): T = mutex.withLock {
+        // Uma operação iniciada termina mesmo se a tela for fechada durante a gravação.
+        withContext(Dispatchers.IO + NonCancellable) { operacao() }
     }
+}
+
+private data class EstadoRepositorio(
+    val usuario: Usuario? = null,
+    val prestadores: Map<Int, Prestador> = emptyMap(),
+    val anuncios: List<Anuncio> = emptyList(),
+    val pedidos: List<Contratacao> = emptyList(),
+    val conversas: List<Conversa> = emptyList()
+)
+
+private suspend fun lerEstado(dao: DracmaDao, usuarioId: Int?): EstadoRepositorio {
+    val usuarios = dao.usuarios().associateBy { it.id }
+    val enderecos = dao.enderecos().associate { it.usuarioId to it.endereco }
+    val categorias = dao.categoriasPrestador().groupBy({ it.prestadorId }, { it.categoria })
+    val anunciosRows = dao.anuncios()
+    val avaliacoes = dao.avaliacoes()
+    val notas = avaliacoes.groupBy({ it.anuncioId }, { it.nota })
+    val notasPorPrestador = anunciosRows.groupBy { it.prestadorId }
+        .mapValues { (_, anuncios) -> anuncios.flatMap { notas[it.id].orEmpty() } }
+
+    val clientes = dao.clientes().associate { perfil ->
+        val u = usuarios.getValue(perfil.usuarioId)
+        u.id to Cliente(u.id, u.nome, u.email, u.nomeUsuario, u.telefone, enderecos.getValue(u.id), perfil.cpf)
+            .apply { creditarCentavos(perfil.saldoCentavos) }
+    }
+    val prestadores = dao.prestadores().associate { perfil ->
+        val u = usuarios.getValue(perfil.usuarioId)
+        val notasPrestador = notasPorPrestador[u.id].orEmpty()
+        u.id to Prestador(
+            u.id, u.nome, u.email, u.nomeUsuario, u.telefone, enderecos.getValue(u.id), perfil.cpfCnpj,
+            perfil.descricao, categorias[u.id].orEmpty(),
+            if (notasPrestador.isEmpty()) 0.0 else notasPrestador.average(), perfil.areaOutros
+        )
+    }
+
+    val anuncios = anunciosRows.associate { linha ->
+        linha.id to Anuncio(linha.id, prestadores.getValue(linha.prestadorId),
+            criarServico(linha.titulo, linha.categoria, Dinheiro.reais(linha.valorCentavos)), linha.descricao)
+            .apply {
+                ativo = linha.ativo
+                notas[linha.id].orEmpty().forEach(::avaliar)
+            }
+    }
+
+    val usuario: Usuario? = usuarioId?.let { clientes[it] ?: prestadores[it] }
+    val avaliadas = avaliacoes.mapNotNull { it.contratacaoId }.toSet()
+    val pedidos = if (usuario is Cliente) dao.contratacoes(usuario.id).map { linha ->
+        val anuncio = anuncios.getValue(linha.anuncioId)
+        val historico = Anuncio(anuncio.id, anuncio.prestador,
+            criarServico(linha.titulo, linha.categoria, Dinheiro.reais(linha.valorCentavos)), anuncio.descricao)
+            .apply {
+                ativo = anuncio.ativo
+                anuncio.listaNotas().forEach(::avaliar)
+            }
+        Contratacao(
+            linha.id, usuario, historico, Dinheiro.reais(linha.valorCentavos),
+            Dinheiro.reais(linha.cashbackCentavos), linha.id in avaliadas, linha.data, linha.horario, linha.observacoes
+        )
+    } else emptyList()
+
+    val conversas = if (usuario == null) emptyList() else {
+        val mensagens = dao.mensagens(usuario.id).groupBy { it.conversaId }
+        dao.conversas(usuario.id).map { linha ->
+            Conversa(linha.id, clientes.getValue(linha.clienteId), prestadores.getValue(linha.prestadorId)).apply {
+                for (m in mensagens[linha.id].orEmpty()) {
+                    adicionar(Mensagem(m.id, m.autorId, m.texto, m.instante))
+                }
+            }
+        }.sortedByDescending { it.ultimaMensagem()?.instante ?: 0L }
+    }
+    return EstadoRepositorio(usuario, prestadores, anuncios.values.toList(), pedidos, conversas)
 }
