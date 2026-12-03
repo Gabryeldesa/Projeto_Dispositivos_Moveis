@@ -1,6 +1,8 @@
 package com.example.dracma.ui
 
 import android.widget.Toast
+import android.net.Uri
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,7 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import data.CampoEndereco
 import data.Repositorio
 import model.Categoria
 import model.Endereco
@@ -62,13 +64,10 @@ fun CadastroPrestadorScreen(
     var areaOutros by remember { mutableStateOf("") }
     var cpfCnpj by remember { mutableStateOf("") }
     var telefone by remember { mutableStateOf("") }
-    var cep by remember { mutableStateOf("") }
-    var rua by remember { mutableStateOf("") }
-    var complemento by remember { mutableStateOf("") }
-    var numero by remember { mutableStateOf("") }
-    var bairro by remember { mutableStateOf("") }
-    var cidade by remember { mutableStateOf("") }
-    var estado by remember { mutableStateOf("") }
+    var enderecoCadastro by lembrarEnderecoCadastro()
+    var foto by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var complemento by rememberSaveable { mutableStateOf("") }
+    var numero by rememberSaveable { mutableStateOf("") }
     var senha by remember { mutableStateOf("") }
     var confirmacao by remember { mutableStateOf("") }
     var erro by remember { mutableStateOf<String?>(null) }
@@ -97,10 +96,12 @@ fun CadastroPrestadorScreen(
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Foto (espaço reservado)
-        AvatarPadrao(110.dp)
+        AvatarPadrao(110.dp, foto)
         Spacer(Modifier.height(4.dp))
-        EscolherFoto("Escolher fotos da empresa")
+        EscolherFoto("Escolher fotos da empresa", { foto = it }, habilitado = !gravando)
+        if (foto != null) {
+            TextButton(onClick = { foto = null }, enabled = !gravando) { Text("Remover foto") }
+        }
         Spacer(Modifier.height(16.dp))
 
         CampoCadastro("Nome da empresa", nomeEmpresa, { nomeEmpresa = it })
@@ -155,9 +156,11 @@ fun CadastroPrestadorScreen(
         Spacer(Modifier.height(8.dp))
         CampoCadastro("Telefone", telefone, { telefone = it }, tipoTeclado = KeyboardType.Phone)
         Spacer(Modifier.height(8.dp))
-        CampoCadastro("CEP", cep, { cep = it }, tipoTeclado = KeyboardType.Number)
+        CampoCep(enderecoCadastro.cep, { enderecoCadastro = enderecoCadastro.alterarCep(it) }) { cepConsultado, campos ->
+            enderecoCadastro = enderecoCadastro.aplicarConsulta(cepConsultado, campos)
+        }
         Spacer(Modifier.height(8.dp))
-        CampoCadastro("Rua", rua, { rua = it })
+        CampoCadastro("Rua", enderecoCadastro.rua.valor, { enderecoCadastro = enderecoCadastro.copy(rua = CampoEndereco(it)) })
         Spacer(Modifier.height(8.dp))
         CampoCadastro("Complemento (opcional)", complemento, { complemento = it })
         Spacer(Modifier.height(8.dp))
@@ -169,14 +172,14 @@ fun CadastroPrestadorScreen(
                 tipoTeclado = KeyboardType.Number
             )
             Spacer(Modifier.width(16.dp))
-            CampoCadastro("Bairro", bairro, { bairro = it }, modifier = Modifier.weight(2f))
+            CampoCadastro("Bairro", enderecoCadastro.bairro.valor, { enderecoCadastro = enderecoCadastro.copy(bairro = CampoEndereco(it)) }, modifier = Modifier.weight(2f))
         }
         Spacer(Modifier.height(8.dp))
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            CampoCadastro("Cidade", cidade, { cidade = it }, modifier = Modifier.weight(2f))
+            CampoCadastro("Cidade", enderecoCadastro.cidade.valor, { enderecoCadastro = enderecoCadastro.copy(cidade = CampoEndereco(it)) }, modifier = Modifier.weight(2f))
             Spacer(Modifier.width(16.dp))
-            CampoCadastro("Estado (UF)", estado, { estado = it }, modifier = Modifier.weight(1f))
+            CampoCadastro("Estado (UF)", enderecoCadastro.estado.valor, { enderecoCadastro = enderecoCadastro.copy(estado = CampoEndereco(it)) }, modifier = Modifier.weight(1f))
         }
         Spacer(Modifier.height(8.dp))
 
@@ -186,12 +189,18 @@ fun CadastroPrestadorScreen(
 
         erro?.let {
             Spacer(Modifier.height(12.dp))
-            Text(it, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            Text(it, color = CorErroTexto, fontWeight = FontWeight.Bold)
         }
 
         Spacer(Modifier.height(24.dp))
         Button(
             onClick = {
+                val enderecoAtual = enderecoCadastro
+                val cep = enderecoAtual.cep
+                val rua = enderecoAtual.rua.valor
+                val bairro = enderecoAtual.bairro.valor
+                val cidade = enderecoAtual.cidade.valor
+                val estado = enderecoAtual.estado.valor
                 if (descricao.isBlank()) {
                     erro = "Escreva uma breve descrição da empresa"
                 } else if (cep.isBlank() || rua.isBlank() || numero.isBlank() ||
@@ -203,22 +212,25 @@ fun CadastroPrestadorScreen(
                         gravando = true
                         escopo.launch {
                             try {
-                                val resultado = Repositorio.cadastrarPrestador(
-                                    nomeEmpresa = nomeEmpresa.trim(),
-                                    email = email.trim(),
-                                    nomeUsuario = nomeUsuario.trim(),
-                                    telefone = telefone.trim(),
-                                    endereco = Endereco(
-                                        cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
-                                        bairro.trim(), cidade.trim(), estado.trim().uppercase()
-                                    ),
-                                    cpfCnpj = cpfCnpj.trim(),
-                                    descricao = descricao.trim(),
-                                    categorias = selecionadas.toList(),
-                                    senha = senha,
-                                    confirmacao = confirmacao,
-                                    areaOutros = if (selecionadas.contains(Categoria.OUTROS)) areaOutros.trim() else ""
-                                )
+                                val resultado = salvarComFoto(context, foto) { referencia ->
+                                    Repositorio.cadastrarPrestador(
+                                        nomeEmpresa = nomeEmpresa.trim(),
+                                        email = email.trim(),
+                                        nomeUsuario = nomeUsuario.trim(),
+                                        telefone = telefone.trim(),
+                                        endereco = Endereco(
+                                            cep.trim(), rua.trim(), complemento.trim(), numero.trim(),
+                                            bairro.trim(), cidade.trim(), estado.trim().uppercase()
+                                        ),
+                                        cpfCnpj = cpfCnpj.trim(),
+                                        descricao = descricao.trim(),
+                                        categorias = selecionadas.toList(),
+                                        senha = senha,
+                                        confirmacao = confirmacao,
+                                        areaOutros = if (selecionadas.contains(Categoria.OUTROS)) areaOutros.trim() else "",
+                                        foto = referencia
+                                    )
+                                }
                                 erro = resultado
                                 if (resultado == null) {
                                     Toast.makeText(context, "Cadastro realizado! Faça login.", Toast.LENGTH_LONG).show()

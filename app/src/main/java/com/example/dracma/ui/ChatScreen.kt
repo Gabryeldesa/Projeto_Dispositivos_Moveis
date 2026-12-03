@@ -90,7 +90,7 @@ fun ChatScreen(conversaId: Int, onVoltar: () -> Unit) {
             .statusBarsPadding()
             .imePadding()
     ) {
-        CabecalhoChat(nome = outro.nome, onVoltar = onVoltar)
+        CabecalhoChat(nome = outro.nome, foto = outro.foto, onVoltar = onVoltar)
 
         // weight(1f) faz a lista ocupar todo o espaço que sobra,
         // deixando a caixa de escrever sempre colada embaixo
@@ -117,7 +117,7 @@ fun ChatScreen(conversaId: Int, onVoltar: () -> Unit) {
         erro?.let {
             Text(
                 it,
-                color = Color(0xFFFF8A80),
+                color = CorErroTexto,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
@@ -151,7 +151,7 @@ fun ChatScreen(conversaId: Int, onVoltar: () -> Unit) {
 
 // Barra de cima: voltar, foto pequena e nome de quem está do outro lado
 @Composable
-private fun CabecalhoChat(nome: String, onVoltar: () -> Unit) {
+private fun CabecalhoChat(nome: String, foto: String?, onVoltar: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -166,7 +166,7 @@ private fun CabecalhoChat(nome: String, onVoltar: () -> Unit) {
                 tint = Color.White
             )
         }
-        AvatarPadrao(tamanho = 40.dp)
+        AvatarPadrao(tamanho = 40.dp, imagem = foto)
         Spacer(Modifier.width(12.dp))
         Text(
             nome,

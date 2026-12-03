@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -70,18 +72,24 @@ fun MeusAnunciosScreen(onVoltar: () -> Unit, onNovo: () -> Unit, onEditar: (Int)
                     Text("Novo anúncio")
                 }
             }
-            erro?.let { mensagem -> item { Text(mensagem, color = Color(0xFFFF8A80)) } }
+            erro?.let { mensagem -> item { Text(mensagem, color = CorErroTexto) } }
             if (anuncios.isEmpty()) item { Text("Você ainda não tem anúncios.", color = Color.White) }
             items(anuncios, key = { it.id }) { anuncio ->
                 Column(
                     Modifier.fillMaxWidth().background(FundoCard, RoundedCornerShape(16.dp)).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(anuncio.servico.titulo, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text(
-                        "${anuncio.servico.categoria.titulo} • ${formatarReais(anuncio.servico.valor)}",
-                        color = Color.White
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ImagemAnuncio(anuncio, 44.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(anuncio.servico.titulo, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text(
+                                "${anuncio.servico.categoria.titulo} • ${formatarReais(anuncio.servico.valor)}",
+                                color = Color.White
+                            )
+                        }
+                    }
                     if (!anuncio.ativo) Text("Desativado", color = Color.White.copy(alpha = 0.7f))
                     Row {
                         TextButton(onClick = { onEditar(anuncio.id) }) { Text("Editar", color = Color.White) }
@@ -139,6 +147,8 @@ fun EditarAnuncioScreen(anuncioId: Int?, onVoltar: () -> Unit) {
         mutableStateOf(anuncio?.let { formatarReais(it.servico.valor).removePrefix("R$ ") }.orEmpty())
     }
     var descricao by rememberSaveable(anuncioId) { mutableStateOf(anuncio?.descricao.orEmpty()) }
+    var imagem by rememberSaveable(anuncioId) { mutableStateOf(anuncio?.imagemUrl.orEmpty()) }
+    var demonstracaoEscolhida by rememberSaveable(anuncioId) { mutableStateOf(false) }
     var categoria by rememberSaveable(anuncioId) {
         mutableStateOf(anuncio?.servico?.categoria ?: prestador.categorias.firstOrNull())
     }
@@ -155,6 +165,21 @@ fun EditarAnuncioScreen(anuncioId: Int?, onVoltar: () -> Unit) {
         ) {
             CampoCadastro("Título do serviço", titulo, { titulo = it })
             CampoCadastro("Preço em reais", preco, { preco = it }, tipoTeclado = KeyboardType.Decimal)
+            CampoCadastro("URL HTTPS da imagem (opcional)", imagem, {
+                imagem = it
+                demonstracaoEscolhida = false
+            }, tipoTeclado = KeyboardType.Uri)
+            TextButton(
+                onClick = {
+                    categoria?.let {
+                        imagem = imagemDemonstracao(it)
+                        demonstracaoEscolhida = true
+                    }
+                },
+                enabled = categoria != null && !gravando
+            ) {
+                Text("Usar imagem de demonstração", color = Color.White)
+            }
             CampoCadastro("Descrição", descricao, { descricao = it })
             Column {
                 OutlinedButton(onClick = { menuAberto = true }) {
@@ -164,12 +189,13 @@ fun EditarAnuncioScreen(anuncioId: Int?, onVoltar: () -> Unit) {
                     for (opcao in prestador.categorias) {
                         DropdownMenuItem(text = { Text(opcao.titulo) }, onClick = {
                             categoria = opcao
+                            if (demonstracaoEscolhida) imagem = imagemDemonstracao(opcao)
                             menuAberto = false
                         })
                     }
                 }
             }
-            erro?.let { Text(it, color = Color(0xFFFF8A80)) }
+            erro?.let { Text(it, color = CorErroTexto) }
             Button(
                 enabled = !gravando && categoria != null,
                 colors = ButtonDefaults.buttonColors(containerColor = RoxoBotao),
@@ -179,7 +205,7 @@ fun EditarAnuncioScreen(anuncioId: Int?, onVoltar: () -> Unit) {
                         gravando = true
                         escopo.launch {
                             try {
-                                erro = Repositorio.salvarAnuncio(anuncioId, titulo, selecionada, preco, descricao)
+                                erro = Repositorio.salvarAnuncio(anuncioId, titulo, selecionada, preco, descricao, imagem)
                                 if (erro == null) onVoltar()
                             } finally {
                                 gravando = false

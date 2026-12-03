@@ -3,6 +3,7 @@ package com.example.dracma.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -100,12 +101,18 @@ fun ContratarServicoScreen(
                     .background(FundoCard, RoundedCornerShape(16.dp))
                     .padding(16.dp)
             ) {
-                Text(servico.titulo, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(anuncio.prestador.nome, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
-                Spacer(Modifier.height(4.dp))
-                NotaAnuncio(anuncio.notaMedia())
-                Spacer(Modifier.height(8.dp))
-                Text(servico.descricaoCategoria(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ImagemAnuncio(anuncio, 48.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(servico.titulo, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(anuncio.prestador.nome, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp)
+                        Spacer(Modifier.height(4.dp))
+                        NotaAnuncio(anuncio.notaMedia())
+                        Spacer(Modifier.height(8.dp))
+                        Text(servico.descricaoCategoria(), color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp)
+                    }
+                }
             }
 
             Spacer(Modifier.height(16.dp))
@@ -128,7 +135,7 @@ fun ContratarServicoScreen(
 
             erro?.let {
                 Spacer(Modifier.height(12.dp))
-                Text(it, color = Color(0xFFFF8A80), fontSize = 14.sp)
+                Text(it, color = CorErroTexto, fontSize = 14.sp)
             }
 
             Spacer(Modifier.height(24.dp))

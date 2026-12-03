@@ -107,7 +107,7 @@ private fun LinhaConversa(conversa: Conversa, meuId: Int, onClick: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AvatarPadrao(tamanho = 52.dp)
+            AvatarPadrao(tamanho = 52.dp, imagem = outro.foto)
             Spacer(Modifier.width(14.dp))
 
             Column(modifier = Modifier.weight(1f)) {

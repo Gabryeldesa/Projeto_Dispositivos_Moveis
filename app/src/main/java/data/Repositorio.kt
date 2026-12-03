@@ -64,11 +64,11 @@ internal open class RepositorioLocal {
 
     suspend fun cadastrarCliente(
         nome: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
-        cpf: String, senha: String, confirmacao: String
+        cpf: String, senha: String, confirmacao: String, foto: String? = null
     ): String? {
         ValidacaoCadastro.validar(nome, email, nomeUsuario, telefone, endereco, cpf, false, senha, confirmacao)
             ?.let { return it }
-        return cadastrar(nome, email, nomeUsuario, telefone, endereco, senha) { dao, id ->
+        return cadastrar(nome, email, nomeUsuario, telefone, endereco, senha, foto) { dao, id ->
             dao.inserir(ClienteRow(id, cpf.trim()))
         }
     }
@@ -76,13 +76,13 @@ internal open class RepositorioLocal {
     suspend fun cadastrarPrestador(
         nomeEmpresa: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
         cpfCnpj: String, descricao: String, categorias: List<Categoria>, senha: String,
-        confirmacao: String, areaOutros: String = ""
+        confirmacao: String, areaOutros: String = "", foto: String? = null
     ): String? {
         ValidacaoCadastro.validar(nomeEmpresa, email, nomeUsuario, telefone, endereco, cpfCnpj, true, senha, confirmacao)
             ?.let { return it }
         if (categorias.isEmpty()) return "Escolha ao menos uma área de atuação"
         if (Categoria.OUTROS in categorias && areaOutros.isBlank()) return "Descreva sua área de atuação em Outros"
-        return cadastrar(nomeEmpresa, email, nomeUsuario, telefone, endereco, senha) { dao, id ->
+        return cadastrar(nomeEmpresa, email, nomeUsuario, telefone, endereco, senha, foto) { dao, id ->
             dao.inserir(PrestadorRow(id, cpfCnpj.trim(), descricao.trim(), areaOutros.trim()))
             for (categoria in categorias.distinct()) dao.inserir(CategoriaPrestadorRow(id, categoria))
         }
@@ -90,18 +90,24 @@ internal open class RepositorioLocal {
 
     private suspend fun cadastrar(
         nome: String, email: String, nomeUsuario: String, telefone: String, endereco: Endereco,
-        senha: String, inserirPerfil: suspend (DracmaDao, Int) -> Unit
+        senha: String, foto: String?, inserirPerfil: suspend (DracmaDao, Int) -> Unit
     ): String? = alterar { dao, _ ->
         val chave = emailNormalizado(email)
         if (dao.usuario(chave) != null) return@alterar "E-mail já cadastrado"
         val id = dao.inserir(UsuarioRow(nome = nome.trim(), email = chave,
-            nomeUsuario = nomeUsuario.trim(), telefone = telefone.trim())).toInt()
+            nomeUsuario = nomeUsuario.trim(), telefone = telefone.trim(), foto = foto)).toInt()
         dao.inserir(EnderecoRow(id, Endereco(
             endereco.cep.trim(), endereco.rua.trim(), endereco.complemento.trim(), endereco.numero.trim(),
             endereco.bairro.trim(), endereco.cidade.trim(), endereco.estado.trim().uppercase()
         )))
         inserirPerfil(dao, id)
         credenciais.gravar(mapOf(chave to senha))
+        null
+    }
+
+    suspend fun atualizarMinhaFoto(foto: String?): String? = alterar { dao, usuario ->
+        if (usuario == null) return@alterar "Entre na sua conta para alterar a foto."
+        dao.atualizarFoto(usuario.id, foto)
         null
     }
 
@@ -137,22 +143,26 @@ internal open class RepositorioLocal {
     }
 
     suspend fun salvarAnuncio(
-        id: Int?, titulo: String, categoria: Categoria, preco: String, descricao: String
+        id: Int?, titulo: String, categoria: Categoria, preco: String, descricao: String,
+        imagem: String = ""
     ): String? {
         val centavos = Dinheiro.lerPreco(preco) ?: return "Informe um preço válido com até duas casas decimais"
         if (titulo.isBlank() || titulo.trim().length > 120) return "Informe um título de até 120 caracteres"
         if (descricao.length > 2000) return "Use até 2.000 caracteres na descrição"
+        val imagemUrl = urlImagemHttps(imagem)
+        if (imagem.isNotBlank() && imagemUrl == null) return "Informe um link HTTPS válido para a imagem"
         return alterar { dao, usuario ->
             val prestador = usuario as? Prestador ?: return@alterar "Apenas prestadores podem publicar anúncios"
             if (categoria !in prestador.categorias) return@alterar "Você não atua nessa categoria"
             val texto = descricao.trim().ifBlank { prestador.descricao }
             if (id == null) {
                 dao.inserir(AnuncioRow(prestadorId = prestador.id, titulo = titulo.trim(),
-                    categoria = categoria, valorCentavos = centavos, descricao = texto))
+                    categoria = categoria, valorCentavos = centavos, descricao = texto, imagemUrl = imagemUrl))
             } else {
                 val atual = dao.anuncio(id)?.takeIf { it.prestadorId == prestador.id }
                     ?: return@alterar "Anúncio não encontrado"
-                dao.atualizar(atual.copy(titulo = titulo.trim(), categoria = categoria, valorCentavos = centavos, descricao = texto))
+                dao.atualizar(atual.copy(titulo = titulo.trim(), categoria = categoria, valorCentavos = centavos,
+                    descricao = texto, imagemUrl = imagemUrl))
             }
             null
         }
@@ -281,7 +291,7 @@ private suspend fun lerEstado(dao: DracmaDao, usuarioId: Int?): EstadoRepositori
 
     val clientes = dao.clientes().associate { perfil ->
         val u = usuarios.getValue(perfil.usuarioId)
-        u.id to Cliente(u.id, u.nome, u.email, u.nomeUsuario, u.telefone, enderecos.getValue(u.id), perfil.cpf)
+        u.id to Cliente(u.id, u.nome, u.email, u.nomeUsuario, u.telefone, enderecos.getValue(u.id), perfil.cpf, u.foto)
             .apply { creditarCentavos(perfil.saldoCentavos) }
     }
     val prestadores = dao.prestadores().associate { perfil ->
@@ -290,13 +300,13 @@ private suspend fun lerEstado(dao: DracmaDao, usuarioId: Int?): EstadoRepositori
         u.id to Prestador(
             u.id, u.nome, u.email, u.nomeUsuario, u.telefone, enderecos.getValue(u.id), perfil.cpfCnpj,
             perfil.descricao, categorias[u.id].orEmpty(),
-            if (notasPrestador.isEmpty()) 0.0 else notasPrestador.average(), perfil.areaOutros
+            if (notasPrestador.isEmpty()) 0.0 else notasPrestador.average(), perfil.areaOutros, u.foto
         )
     }
 
     val anuncios = anunciosRows.associate { linha ->
         linha.id to Anuncio(linha.id, prestadores.getValue(linha.prestadorId),
-            criarServico(linha.titulo, linha.categoria, Dinheiro.reais(linha.valorCentavos)), linha.descricao)
+            criarServico(linha.titulo, linha.categoria, Dinheiro.reais(linha.valorCentavos)), linha.descricao, linha.imagemUrl)
             .apply {
                 ativo = linha.ativo
                 notas[linha.id].orEmpty().forEach(::avaliar)
@@ -308,7 +318,7 @@ private suspend fun lerEstado(dao: DracmaDao, usuarioId: Int?): EstadoRepositori
     val pedidos = if (usuario is Cliente) dao.contratacoes(usuario.id).map { linha ->
         val anuncio = anuncios.getValue(linha.anuncioId)
         val historico = Anuncio(anuncio.id, anuncio.prestador,
-            criarServico(linha.titulo, linha.categoria, Dinheiro.reais(linha.valorCentavos)), anuncio.descricao)
+            criarServico(linha.titulo, linha.categoria, Dinheiro.reais(linha.valorCentavos)), anuncio.descricao, anuncio.imagemUrl)
             .apply {
                 ativo = anuncio.ativo
                 anuncio.listaNotas().forEach(::avaliar)

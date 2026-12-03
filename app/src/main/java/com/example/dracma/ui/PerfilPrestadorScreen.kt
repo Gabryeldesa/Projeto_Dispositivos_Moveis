@@ -3,7 +3,6 @@ package com.example.dracma.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -176,7 +175,7 @@ private fun IdentificacaoPrestador(prestador: Prestador, notaGeral: Double) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AvatarPadrao(tamanho = 110.dp)
+        AvatarPadrao(tamanho = 110.dp, imagem = prestador.foto)
         Spacer(Modifier.height(12.dp))
         Text(
             prestador.nome,
@@ -261,20 +260,7 @@ private fun CardServico(anuncio: Anuncio, onClick: () -> Unit) {
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(RoxoBotao),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = iconeDaCategoria(anuncio.servico.categoria),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
-            )
-        }
+        ImagemAnuncio(anuncio, 44.dp, borda = 0.dp)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

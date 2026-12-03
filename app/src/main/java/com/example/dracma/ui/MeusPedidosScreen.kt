@@ -2,7 +2,6 @@ package com.example.dracma.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,11 +16,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -115,20 +115,7 @@ private fun CardPedido(pedido: Contratacao, onAvaliar: () -> Unit) {
             .padding(16.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = iconeDaCategoria(anuncio.servico.categoria),
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
+            ImagemAnuncio(anuncio, 48.dp, borda = 0.dp)
             Spacer(Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
@@ -174,9 +161,19 @@ private fun CardPedido(pedido: Contratacao, onAvaliar: () -> Unit) {
         Button(
             onClick = onAvaliar,
             enabled = !pedido.avaliada,
+            colors = ButtonDefaults.buttonColors(
+                disabledContainerColor = RoxoConcluido,
+                disabledContentColor = Color.White
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (pedido.avaliada) "Contratação avaliada" else "Avaliar prestador")
+            if (pedido.avaliada) {
+                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Contratação avaliada")
+            } else {
+                Text("Avaliar prestador")
+            }
         }
     }
 }

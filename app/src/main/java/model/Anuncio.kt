@@ -10,7 +10,8 @@ class Anuncio(
     val id: Int,
     val prestador: Prestador,
     val servico: Servico,
-    val descricao: String
+    val descricao: String,
+    val imagemUrl: String? = null
 ) : Avaliavel {
 
     var ativo: Boolean = true

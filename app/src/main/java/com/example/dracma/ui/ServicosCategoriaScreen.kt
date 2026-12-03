@@ -130,7 +130,7 @@ private fun CardAnuncio(
     ) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AvatarPadrao(44.dp)
+                ImagemAnuncio(anuncio, 44.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(

@@ -68,7 +68,8 @@ open class Usuario(
     val email: String,
     val nomeUsuario: String,
     val telefone: String,
-    val endereco: Endereco
+    val endereco: Endereco,
+    val foto: String? = null
 )
 
 // Herança: Cliente é um Usuario
@@ -79,8 +80,9 @@ class Cliente(
     nomeUsuario: String,
     telefone: String,
     endereco: Endereco,
-    val cpf: String
-) : Usuario(id, nome, email, nomeUsuario, telefone, endereco) {
+    val cpf: String,
+    foto: String? = null
+) : Usuario(id, nome, email, nomeUsuario, telefone, endereco, foto) {
 
     // Encapsulamento: o saldo só pode ser alterado por dentro da classe
     private var saldoCentavos: Long = 0
@@ -109,8 +111,9 @@ class Prestador(
     val descricao: String,
     val categorias: List<Categoria>,
     var nota: Double = 0.0,
-    val areaOutros: String = ""
-) : Usuario(id, nomeEmpresa, email, nomeUsuario, telefone, endereco) {
+    val areaOutros: String = "",
+    foto: String? = null
+) : Usuario(id, nomeEmpresa, email, nomeUsuario, telefone, endereco, foto) {
 
     fun resumo(): String = """
         Empresa: $nome

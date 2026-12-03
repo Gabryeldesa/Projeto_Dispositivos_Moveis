@@ -140,6 +140,7 @@ private fun BarraTopo(
 ) {
     val context = LocalContext.current
     var menuAberto by remember { mutableStateOf(false) }
+    var editarFoto by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier
@@ -177,6 +178,13 @@ private fun BarraTopo(
                     }
                 )
                 DropdownMenuItem(
+                    text = { Text("Minha foto") },
+                    onClick = {
+                        menuAberto = false
+                        editarFoto = true
+                    }
+                )
+                DropdownMenuItem(
                     text = { Text("Sair") },
                     onClick = {
                         menuAberto = false
@@ -184,6 +192,11 @@ private fun BarraTopo(
                     }
                 )
             }
+        }
+    }
+    if (editarFoto) {
+        Repositorio.usuarioLogado?.let { usuario ->
+            DialogoMinhaFoto(usuario.foto) { editarFoto = false }
         }
     }
 }
@@ -307,7 +320,7 @@ fun ItemAnuncio(anuncio: Anuncio, onClick: () -> Unit) {
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AvatarPadrao(72.dp)
+            ImagemAnuncio(anuncio, 72.dp)
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

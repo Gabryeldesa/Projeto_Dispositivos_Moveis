@@ -13,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import model.Categoria
 import model.Endereco
 
@@ -22,7 +24,8 @@ import model.Endereco
 )
 internal data class UsuarioRow(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val nome: String, val email: String, val nomeUsuario: String, val telefone: String
+    val nome: String, val email: String, val nomeUsuario: String, val telefone: String,
+    val foto: String? = null
 )
 
 @Entity(
@@ -84,7 +87,8 @@ internal data class CategoriaPrestadorRow(
 internal data class AnuncioRow(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val prestadorId: Int, val titulo: String, val categoria: Categoria,
-    val valorCentavos: Long, val descricao: String, val ativo: Boolean = true
+    val valorCentavos: Long, val descricao: String, val ativo: Boolean = true,
+    val imagemUrl: String? = null
 )
 
 @Entity(
@@ -208,6 +212,9 @@ internal interface DracmaDao {
     @Query("SELECT * FROM usuarios WHERE email = :email")
     suspend fun usuario(email: String): UsuarioRow?
 
+    @Query("UPDATE usuarios SET foto = :foto WHERE id = :id")
+    suspend fun atualizarFoto(id: Int, foto: String?)
+
     @Query("SELECT * FROM anuncios WHERE id = :id")
     suspend fun anuncio(id: Int): AnuncioRow?
 
@@ -245,14 +252,23 @@ internal interface DracmaDao {
         CategoriaPrestadorRow::class, AnuncioRow::class, ContratacaoRow::class,
         AvaliacaoRow::class, ConversaRow::class, MensagemRow::class, InicializacaoRow::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 internal abstract class DracmaDatabase : RoomDatabase() {
     abstract fun dao(): DracmaDao
 
     companion object {
+        val MIGRACAO_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE usuarios ADD COLUMN foto TEXT")
+                db.execSQL("ALTER TABLE anuncios ADD COLUMN imagemUrl TEXT")
+            }
+        }
+
         fun abrir(context: Context): DracmaDatabase =
-            Room.databaseBuilder(context.applicationContext, DracmaDatabase::class.java, "dracma.db").build()
+            Room.databaseBuilder(context.applicationContext, DracmaDatabase::class.java, "dracma.db")
+                .addMigrations(MIGRACAO_1_2)
+                .build()
     }
 }
